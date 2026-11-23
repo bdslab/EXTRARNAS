@@ -32,7 +32,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.*;
 import java.util.logging.Logger;
-import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 public class ExtendedBPSEQExportController {
@@ -100,12 +99,17 @@ public class ExtendedBPSEQExportController {
 
     private BioJavaController.FullChainSequence loadFullChainSequence(
             Path sharedDirectory, String baseName) throws IOException {
-        int separator = baseName.indexOf('_');
-        if (separator < 1 || separator == baseName.length() - 1) {
+        String[] parts = baseName.split("_", -1);
+        if (parts.length < 2 || parts[0].isBlank() || parts[1].isBlank()) {
             throw new IOException("Cannot determine chain from tool output name: " + baseName);
         }
-        String pdbId = baseName.substring(0, separator);
-        String chainId = baseName.substring(separator + 1);
+        String pdbId = parts[0];
+        int chainEnd = parts.length;
+        int model = 0;
+        if (parts.length >= 3 && parts[chainEnd - 1].matches("\\d+")) {
+            model = Integer.parseInt(parts[--chainEnd]);
+        }
+        String chainId = String.join("_", Arrays.copyOfRange(parts, 1, chainEnd));
         Path cifPath = sharedDirectory.resolve(pdbId + ".cif");
         // If the Cif file does not exist and there is no PDB file, we have an error.
         // If the Cif file does not exist but there is a PDB file, we have a manual PDB
@@ -118,7 +122,7 @@ public class ExtendedBPSEQExportController {
                 cifPath = sharedDirectory.resolve(pdbId + ".pdb");
             }
         }
-        return BioJavaController.getInstance().readFullChainSequence(cifPath, chainId);
+        return BioJavaController.getInstance().readFullChainSequence(cifPath, chainId, model);
     }
 
     public List<ExportItem> loadStructures(TOOL tool, Path sharedDirectory) throws IOException {
@@ -240,21 +244,32 @@ public class ExtendedBPSEQExportController {
     private String baseNameFor(TOOL tool, Path file) {
         String name = file.getFileName().toString();
 
-        return Arrays.stream((switch (tool) {
+        String cleaned = switch (tool) {
             case RNAVIEW -> stripSuffixes(name, ".pdb.out", ".out");
             case RNAPOLIS_ANNOTATOR -> stripSuffixes(name, ".3db");
             case BARNABA -> stripSuffixes(name, ".pdb.ANNOTATE.pairing.out", ".pdb.ANNOTATE.stacking.out", ".out", ".cif.ANNOTATE.pairing.out");
             case BPNET -> {
-                String cleaned = stripSuffixes(name, ".out");
-                int split = cleaned.indexOf('.');
-                yield split > 0 ? cleaned.substring(0, split) : cleaned;
+                String bpnetName = stripSuffixes(name, ".out");
+                int split = bpnetName.indexOf('.');
+                yield split > 0 ? bpnetName.substring(0, split) : bpnetName;
             }
             case FR3D -> stripSuffixes(name, "_basepair.json", ".json");
             case X3DNA -> stripSuffixes(name, "_dssr.json", ".json");
             case MC_ANNOTATE -> stripSuffixes(name, ".txt");
-        }).split("_"))
-                .limit(2)
-                .collect(Collectors.joining("_"));
+        };
+        if (tool == TOOL.FR3D) {
+            // FR3D appends the chain inside the CIF to the input basename.
+            int last = cleaned.lastIndexOf('_');
+            if (last > cleaned.indexOf('_')) {
+                String inputName = cleaned.substring(0, last);
+                Path inputs = file.getParent().resolveSibling("preprocessed");
+                if (Files.isRegularFile(inputs.resolve(inputName + ".cif"))
+                        || !Files.isRegularFile(inputs.resolve(cleaned + ".cif"))) {
+                    return inputName;
+                }
+            }
+        }
+        return cleaned;
     }
 
     private static String stripSuffixes(String value, String... suffixes) {

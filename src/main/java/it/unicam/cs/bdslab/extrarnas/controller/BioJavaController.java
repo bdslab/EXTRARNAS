@@ -40,38 +40,67 @@ public class BioJavaController {
     }
 
     public List<Structure> filterById(Path path, String chainId) throws IOException {
-        Structure structure;
-        try (InputStream inputStream = Files.newInputStream(path)) {
-            structure = reader.getStructure(inputStream);
-        }
-        var filter = getFilter(chainId);
-        var structures = new ArrayList<Structure>();
-        for (Chain chain : structure.getChains()) {
-            if (filter.test(chain)) {
-                StructureImpl singleChainStructure = new StructureImpl();
-                singleChainStructure.addChain(chain);
-                structures.add(singleChainStructure);
-            }
-        }
-        return structures;
+        return filterByModelAndChain(path, chainId, "*").stream()
+                .map(FilteredStructure::structure)
+                .toList();
     }
 
     public List<Structure> filterByStar(Path path) throws IOException {
+        return filterByModelAndChain(path, "*", "*").stream()
+                .map(FilteredStructure::structure)
+                .toList();
+    }
+
+    public List<FilteredStructure> filterByModelAndChain(Path path, String chainId,
+                                                         String modelFilter) throws IOException {
         Structure structure;
         try (InputStream inputStream = Files.newInputStream(path)) {
             structure = reader.getStructure(inputStream);
         }
         var filter = getFilter("*");
-
-        var structures = new ArrayList<Structure>();
-        for (Chain chain : structure.getChains()) {
-            if (filter.test(chain)) {
-                StructureImpl singleChainStructure = new StructureImpl();
-                singleChainStructure.addChain(chain);
-                structures.add(singleChainStructure);
+        filter = getFilter(chainId);
+        Set<Integer> requestedModels = parseModelFilter(modelFilter, structure.nrModels());
+        var structures = new ArrayList<FilteredStructure>();
+        for (int model = 0; model < structure.nrModels(); model++) {
+            if (!requestedModels.contains(model)) {
+                continue;
+            }
+            for (Chain chain : structure.getModel(model)) {
+                if (filter.test(chain)) {
+                    StructureImpl singleChainStructure = new StructureImpl();
+                    singleChainStructure.addChain(chain);
+                    structures.add(new FilteredStructure(singleChainStructure, model));
+                }
             }
         }
         return structures;
+    }
+
+    private Set<Integer> parseModelFilter(String modelFilter, int modelCount) throws IOException {
+        if (modelFilter == null || modelFilter.isBlank() || modelFilter.equals("*")) {
+            return java.util.stream.IntStream.range(0, modelCount).boxed()
+                    .collect(java.util.stream.Collectors.toCollection(LinkedHashSet::new));
+        }
+        Set<Integer> models = new LinkedHashSet<>();
+        for (String value : modelFilter.split(";")) {
+            try {
+                int model = Integer.parseInt(value.trim());
+                if (model < 0 || model >= modelCount) {
+                    throw new IOException("Requested model " + model
+                            + " is outside the available range 0-" + (modelCount - 1));
+                }
+                models.add(model);
+            } catch (NumberFormatException e) {
+                throw new IOException("Invalid model filter: " + value, e);
+            }
+        }
+        if (models.isEmpty()) {
+            throw new IOException("The model filter is empty");
+        }
+        return models;
+    }
+
+    public record FilteredStructure(Structure structure, int model) {
     }
 
     public void save(Structure structure, Path dst) throws IOException {
@@ -115,7 +144,7 @@ public class BioJavaController {
         }
         return cifPath;
     }
-    
+
     private void downloadOriginalCif(String pdbId, Path destination) throws IOException {
         pdbId = normalizePdbId(pdbId);
         if (Files.exists(destination)) {
@@ -169,9 +198,13 @@ public class BioJavaController {
 
     public FullChainSequence readFullChainSequence(Path path, String chainId)
             throws IOException {
+        return readFullChainSequence(path, chainId, 0);
+    }
 
+    public FullChainSequence readFullChainSequence(Path path, String chainId, int model)
+            throws IOException {
         if (path.toString().toLowerCase().endsWith(".pdb")) {
-            return readFullChainSequenceManualPDB(path, chainId);
+            return readFullChainSequenceManualPDB(path, chainId, model);
         }
 
         Structure structure;
@@ -179,7 +212,7 @@ public class BioJavaController {
             structure = cifReader.getStructure(inputStream);
         }
 
-        for (Chain chain : structure.getChains()) {
+        for (Chain chain : chainsInModel(structure, model, path)) {
             if (chainId.equals(chain.getName())) {
                 List<Group> groups = chain.getSeqResGroups().stream().toList();
                 StringBuilder sequence = new StringBuilder(groups.size());
@@ -199,12 +232,19 @@ public class BioJavaController {
         throw new IOException("Chain " + chainId + " was not found in " + path);
     }
 
-    private FullChainSequence readFullChainSequenceManualPDB(Path path, String chainId) throws IOException {
+    private List<Chain> chainsInModel(Structure structure, int model, Path path) throws IOException {
+        if (model < 0 || model >= structure.nrModels()) {
+            throw new IOException("Model " + model + " is unavailable in " + path);
+        }
+        return structure.getModel(model);
+    }
+
+    private FullChainSequence readFullChainSequenceManualPDB(Path path, String chainId, int model) throws IOException {
         Structure structure;
         try (InputStream inputStream = Files.newInputStream(path)) {
             structure = reader.getStructure(inputStream);
         }
-        for (Chain chain : structure.getChains()) {
+        for (Chain chain : chainsInModel(structure, model, path)) {
             if (chainId.equals(chain.getName())) {
                 List<Group> groups = chain.getAtomGroups().stream()
                         .filter(Group::isNucleotide)

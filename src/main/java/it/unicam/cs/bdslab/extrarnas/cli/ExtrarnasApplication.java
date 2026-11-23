@@ -77,8 +77,10 @@ public class ExtrarnasApplication {
     private void importMolecules() {
         CsvPreprocessingListener listener = new CsvPreprocessingListener() {
             @Override
-            public void onRowStarted(String pdbId, String chainFilter, int rowNumber, int totalRows) {
-                logger.info("Processing row " + rowNumber + " of " + totalRows);
+            public void onRowStarted(String pdbId, String chainFilter, String modelFilter,
+                                     int rowNumber, int totalRows) {
+                logger.info("Processing row " + rowNumber + " of " + totalRows + ": "
+                        + pdbId + ", chain " + chainFilter + ", model " + modelFilter);
             }
 
             @Override
