@@ -46,7 +46,7 @@ public class IOController {
 
     /**
      * Loads molecules from a CSV file where col0 is the molecule ID, col1 is an auth chain
-     * filter and col2 is a model filter. The model filter defaults to model 0 for legacy CSVs.
+     * filter and col2 is a model filter. The model filter defaults to model 1 when the column is empty or absent.
      */
     public List<StructureInfo> loadMoleculesFromCsv(Path csvPath) throws IOException {
         if (csvPath == null || !Files.isRegularFile(csvPath)) {
@@ -73,7 +73,7 @@ public class IOController {
 
                 String moleculeId = cols[0].trim();
                 String chain = cols[1].trim();
-                String model = cols.length >= 3 && !cols[2].trim().isEmpty() ? cols[2].trim() : "0";
+                String model = cols.length >= 3 && !cols[2].trim().isEmpty() ? cols[2].trim() : "1";
                 if (moleculeId.isEmpty() || chain.isEmpty()) continue;
 
                 String dedupKey = moleculeId + "|" + chain + "|" + model;

@@ -26,30 +26,16 @@ final class PreprocessedStructureStore {
             for (Path file : files) {
                 String fileName = file.getFileName().toString();
                 String baseName = fileName.substring(0, fileName.length() - 4);
-                String[] parts = baseName.split("_");
-                String moleculeId = parts.length > 0 ? parts[0] : baseName;
-                String model = "0";
-                int chainEnd = parts.length;
-                if (parts.length >= 3 && parts[parts.length - 1].matches("\\d+")) {
-                    model = parts[parts.length - 1];
-                    chainEnd--;
-                }
-                String chain = chainEnd > 1
-                        ? String.join("_", java.util.Arrays.copyOfRange(parts, 1, chainEnd))
-                        : "";
-
-                result.add(new StructureInfo(
-                        moleculeId,
-                        chain,
-                        model,
-                        preprocessedFolder.toString(),
-                        StructureStatus.LOADED));
+                PreprocessedStructureName.parse(baseName).ifPresent(name ->
+                        result.add(new StructureInfo(name.pdbId(), name.chain(),
+                                Integer.toString(name.modelNumber()), preprocessedFolder.toString(),
+                                StructureStatus.LOADED)));
             }
         }
 
         result.sort(Comparator.comparing(StructureInfo::getName)
                 .thenComparing(StructureInfo::getChain)
-                .thenComparing(StructureInfo::getModel));
+                .thenComparingInt(s -> Integer.parseInt(s.getModel())));
         return result;
     }
 
@@ -66,7 +52,5 @@ final class PreprocessedStructureStore {
 
         Files.deleteIfExists(pdbFile);
         Files.deleteIfExists(cifFile);
-        Files.deleteIfExists(normalizedFolder.resolve(baseName + ".pdb").normalize());
-        Files.deleteIfExists(normalizedFolder.resolve(baseName + ".cif").normalize());
     }
 }

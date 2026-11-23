@@ -22,16 +22,19 @@ class PreprocessedStructureStoreTest {
 
     @Test
     void listsEveryExistingPreprocessedPdbInStableOrder() throws Exception {
-        Files.writeString(tempDir.resolve("6GQ1_4.pdb"), "PDB");
-        Files.writeString(tempDir.resolve("4V3P_L3.pdb"), "PDB");
-        Files.writeString(tempDir.resolve("4V3P_L3.cif"), "CIF");
+        Files.writeString(tempDir.resolve("6GQ1_4_1.pdb"), "PDB");
+        Files.writeString(tempDir.resolve("4V3P_L3_1.pdb"), "PDB");
+        Files.writeString(tempDir.resolve("4V3P_L3_1.cif"), "CIF");
         Files.writeString(tempDir.resolve("ignored.txt"), "ignored");
+        Files.writeString(tempDir.resolve("4V3P_L3_0.pdb"), "unsupported");
+        Files.writeString(tempDir.resolve("4V3P_L3.pdb"), "unsupported");
 
         List<StructureInfo> structures = PreprocessedStructureStore.list(tempDir);
 
         assertEquals(2, structures.size());
         assertEquals("4V3P", structures.get(0).getName());
         assertEquals("L3", structures.get(0).getChain());
+        assertEquals("1", structures.get(0).getModel());
         assertEquals(StructureStatus.LOADED, structures.get(0).getStatus());
         assertEquals("6GQ1", structures.get(1).getName());
         assertEquals("4", structures.get(1).getChain());
@@ -39,8 +42,8 @@ class PreprocessedStructureStoreTest {
 
     @Test
     void deletesThePdbAndMmcifPair() throws Exception {
-        Path pdb = tempDir.resolve("4V3P_L3.pdb");
-        Path cif = tempDir.resolve("4V3P_L3.cif");
+        Path pdb = tempDir.resolve("4V3P_L3_1.pdb");
+        Path cif = tempDir.resolve("4V3P_L3_1.cif");
         Files.writeString(pdb, "PDB");
         Files.writeString(cif, "CIF");
         StructureInfo structure = new StructureInfo("4V3P", "L3", tempDir.toString());
@@ -63,7 +66,9 @@ class PreprocessedStructureStoreTest {
         assertEquals("L3", structures.get(0).getChain());
         assertEquals("2", structures.get(0).getModel());
 
+        Files.writeString(tempDir.resolve("4V3P_L3_1.pdb"), "other model");
         PreprocessedStructureStore.delete(tempDir, structures.get(0));
+        assertTrue(Files.exists(tempDir.resolve("4V3P_L3_1.pdb")));
         assertFalse(Files.exists(tempDir.resolve("4V3P_L3_2.pdb")));
         assertFalse(Files.exists(tempDir.resolve("4V3P_L3_2.cif")));
     }
