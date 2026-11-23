@@ -24,6 +24,8 @@ public class MainCli {
                 .addOption(Option.builder("t").hasArg()
                         .desc(String.format("comma-separated tools [%s]", String.join(",", TOOL.getAvailableTools())))
                         .build())
+                .addOption(Option.builder().longOpt("shared-core").hasArg().argName("root")
+                        .desc("reuse a persistent CLI core mounted at this root; -o selects a workspace below it").build())
                 .addOption("h", false, "print help");
 
         CommandLineParser parser = new DefaultParser();
@@ -86,10 +88,14 @@ public class MainCli {
                     tools
             );
 
-            app.run();
+            if (cmd.hasOption("shared-core")) {
+                app.runShared(Path.of(cmd.getOptionValue("shared-core")));
+            } else {
+                app.run();
+            }
 
         } catch (Exception e) {
-            System.err.println("Error parsing command line options: " + e.getMessage());
+            System.err.println("EXTRARNAS CLI: " + e.getMessage());
             HelpFormatter formatter = new HelpFormatter();
             formatter.printHelp(USAGE, options);
             System.exit(1);

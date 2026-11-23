@@ -46,22 +46,7 @@ public class ExtrarnasApplication {
                     this.sharedFolder
             );
 
-            this.importMolecules();
-
-            for (TOOL tool : tools) {
-                var action = actionsMap.get(tool);
-                if (action == null)
-                    throw new RuntimeException("No action mapped for the tool " + tool);
-                logger.info("Executing " + tool);
-                action.run();
-                logger.info("End Execution " + tool);
-                ExtendedBPSEQExportController.getInstance().exportForTool(
-                        tool,
-                        this.sharedFolder,
-                        RNASecondaryStructurePrinter.OutputFormat.BPSEQ,
-                        RNASecondaryStructurePrinter.OutputFormat.EXTENDED_BPSEQ
-                );
-            }
+            runPipeline();
             DockerController.getInstance().stopContainerByNameOrId(HomeController.dockerAllToolsContainer, 10);
             if (DockerController.getInstance().isContainerRunning(HomeController.dockerX3DNAContainer)) {
                 DockerController.getInstance().stopContainerByNameOrId(HomeController.dockerX3DNAContainer, 10);
@@ -72,6 +57,44 @@ public class ExtrarnasApplication {
             throw new RuntimeException(e);
         }
 
+    }
+
+    public void runShared(Path root) throws IOException, InterruptedException {
+        if (tools.contains(X3DNA)) {
+            throw new IllegalArgumentException("DSSR (x3) uses a separate container; run it without --shared-core");
+        }
+        var docker = DockerController.getInstance();
+        try (var job = SharedCoreWorkspace.open(root, sharedFolder, (base, workspace, probe) ->
+                docker.attachSharedCore(new File(HomeController.dockerfileAllToolsPath),
+                        HomeController.dockerAllToolsImage + ":" + HomeController.dockerAllToolsImageTag,
+                        base, workspace, probe))) {
+            try {
+                runPipeline();
+            } finally {
+                if (docker.hasUnconfirmedExec()) {
+                    job.keepReservation();
+                }
+            }
+        }
+    }
+
+    private void runPipeline() throws IOException {
+        this.importMolecules();
+
+        for (TOOL tool : tools) {
+            var action = actionsMap.get(tool);
+            if (action == null)
+                throw new RuntimeException("No action mapped for the tool " + tool);
+            logger.info("Executing " + tool);
+            action.run();
+            logger.info("End Execution " + tool);
+            ExtendedBPSEQExportController.getInstance().exportForTool(
+                    tool,
+                    this.sharedFolder,
+                    RNASecondaryStructurePrinter.OutputFormat.BPSEQ,
+                    RNASecondaryStructurePrinter.OutputFormat.EXTENDED_BPSEQ
+            );
+        }
     }
 
     private void importMolecules() {

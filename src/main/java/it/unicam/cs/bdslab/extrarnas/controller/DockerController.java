@@ -2,7 +2,7 @@ package it.unicam.cs.bdslab.extrarnas.controller;
 
 import com.github.dockerjava.api.DockerClient;
 import com.github.dockerjava.api.command.BuildImageResultCallback;
-import com.github.dockerjava.api.command.CreateContainerResponse;
+import com.github.dockerjava.api.exception.NotFoundException;
 import com.github.dockerjava.api.command.ExecCreateCmdResponse;
 import com.github.dockerjava.api.model.*;
 import com.github.dockerjava.core.DefaultDockerClientConfig;
@@ -29,7 +29,10 @@ public class DockerController {
 
     private static DockerController instance = new DockerController();
 
-    private CreateContainerResponse container;
+    private String containerId;
+    private String containerWorkspace = "/data";
+    public static final String SHARED_CORE = "extrarnas-cli-shared-core";
+    private static final String ROOT_LABEL = "org.extrarnas.shared-root";
     private final DockerClient dockerClient;
     private final String preprocessingPath = "/data/preprocessed";
     private final String mappingsPath = "/data/mappings";
@@ -52,7 +55,40 @@ public class DockerController {
 
     public int buildDockerContainerBy(File dockerContext, String imageName, String imageTag, String containerName, Path sharedFolder) throws IOException, InterruptedException {
         this.sharedFolder = sharedFolder;
+        this.containerWorkspace = "/data";
         String imageReference = imageName + ":" + imageTag;
+        ensureImage(dockerContext, imageReference);
+
+        // Define shared folder (host and container paths)
+        String hostSharedFolder = new File(sharedFolder.toUri()).getAbsolutePath();  // Ensure it exists
+        String containerSharedFolder = "/data";
+
+        HostConfig hostConfig = HostConfig.newHostConfig()
+                .withAutoRemove(true)
+                .withBinds(new Bind(hostSharedFolder, new Volume(containerSharedFolder)) // ./shared → /data
+                );
+
+
+        logger.info("Creating Docker container " + containerName + " from image " + imageReference);
+        containerId = dockerClient.createContainerCmd(imageReference).withName(containerName).withHostConfig(hostConfig).exec().getId();
+
+        // Start the container
+        dockerClient.startContainerCmd(containerId).exec();
+        logger.info("Container started: " + containerId);
+
+        // --- ensure /data/preprocessed inside the container (not on host explicitly) ---
+        makeDirInContainer(containerId, preprocessingPath);
+
+        // mappings folder
+        makeDirInContainer(containerId, mappingsPath);
+
+        // bundles folder
+        makeDirInContainer(containerId, bundlesPath);
+
+        return 1;
+    }
+
+    private void ensureImage(File dockerContext, String imageReference) {
         // Build the image
         List<Image> images = dockerClient.listImagesCmd().exec();
         boolean imageExists = false;
@@ -80,33 +116,60 @@ public class DockerController {
             logger.info("Built Docker image " + imageReference + " with ID " + imageId);
         }
 
-        // Define shared folder (host and container paths)
-        String hostSharedFolder = new File(sharedFolder.toUri()).getAbsolutePath();  // Ensure it exists
-        String containerSharedFolder = "/data";
+    }
 
-        HostConfig hostConfig = HostConfig.newHostConfig()
-                .withAutoRemove(true)
-                .withBinds(new Bind(hostSharedFolder, new Volume(containerSharedFolder)) // ./shared → /data
-                );
+    /** Caller holds the root's inter-process startup lock. */
+    public void attachSharedCore(File context, String image, Path root, Path workspace,
+                                 Path mountProbe) throws IOException, InterruptedException {
+        this.sharedFolder = workspace;
+        this.containerWorkspace = "/data/" + root.relativize(workspace).toString().replace(File.separatorChar, '/');
+        String rootKey = root.toUri().normalize().toString();
+        ensureImage(context, image);
+        var imageId = dockerClient.inspectImageCmd(image).exec().getId();
+        try {
+            containerId = dockerClient.inspectContainerCmd(SHARED_CORE).exec().getId();
+        } catch (NotFoundException missing) {
+            var config = HostConfig.newHostConfig()
+                    .withBinds(new Bind(root.toString(), new Volume("/data")));
+            containerId = dockerClient.createContainerCmd(imageId).withName(SHARED_CORE)
+                    .withLabels(Map.of(ROOT_LABEL, rootKey)).withHostConfig(config).exec().getId();
+        }
+        var info = dockerClient.inspectContainerCmd(containerId).exec();
+        if (!imageId.equals(info.getImageId()) || info.getConfig().getLabels() == null
+                || !rootKey.equals(info.getConfig().getLabels().get(ROOT_LABEL))) {
+            throw new IOException(SHARED_CORE + " already exists with a different image or workspace root");
+        }
+        if (!Boolean.TRUE.equals(info.getState().getRunning())) {
+            dockerClient.startContainerCmd(containerId).exec();
+        }
+        // Verify the live bind even when Docker Desktop translates the host path.
+        execCore("test", "-f", "/data/" + mountProbe.getFileName());
+        Files.createDirectories(workspace.resolve("preprocessed"));
+        logger.info("Using " + SHARED_CORE + " (" + containerId + ") for " + workspace);
+    }
 
+    private boolean unconfirmedExec;
 
-        logger.info("Creating Docker container " + containerName + " from image " + imageReference);
-        container = dockerClient.createContainerCmd(imageReference).withName(containerName).withHostConfig(hostConfig).exec();
+    public boolean hasUnconfirmedExec() {
+        return unconfirmedExec;
+    }
 
-        // Start the container
-        dockerClient.startContainerCmd(container.getId()).exec();
-        logger.info("Container started: " + container.getId());
-
-        // --- ensure /data/preprocessed inside the container (not on host explicitly) ---
-        makeDirInContainer(container.getId(), preprocessingPath);
-
-        // mappings folder
-        makeDirInContainer(container.getId(), mappingsPath);
-
-        // bundles folder
-        makeDirInContainer(container.getId(), bundlesPath);
-
-        return 1;
+    private void execCore(String... command) throws InterruptedException {
+        var execId = dockerClient.execCreateCmd(containerId).withAttachStdout(true)
+                .withAttachStderr(true).withCmd(command).exec().getId();
+        if (unconfirmedExec) {
+            throw new IllegalStateException("Previous Docker command has unconfirmed completion");
+        }
+        unconfirmedExec = !containerWorkspace.equals("/data");
+        dockerClient.execStartCmd(execId).exec(new ExecStartResultCallback(System.out, System.err)).awaitCompletion();
+        if (!unconfirmedExec) {
+            return;
+        }
+        Long status = dockerClient.inspectExecCmd(execId).exec().getExitCodeLong();
+        unconfirmedExec = status == null;
+        if (!Long.valueOf(0).equals(status)) {
+            throw new IllegalStateException("Docker command in " + containerWorkspace + " exited with " + status);
+        }
     }
 
     private void makeDirInContainer(String containerId, String dir) throws InterruptedException {
@@ -400,65 +463,73 @@ public class DockerController {
         }
     }
 
+    private void runToolInInstallDirectory(String tool, String script) throws InterruptedException {
+        // The lock follows the process in Docker, including if its Java client exits.
+        if (!containerWorkspace.equals("/data")) {
+            script = "exec 9>/tmp/extrarnas-" + tool + ".lock; flock -x 9 || exit 1; " + script;
+        }
+        runTool(script);
+    }
+
+    private void runTool(String script, String... arguments) throws InterruptedException {
+        String setup = "workspace=$1; ";
+        if (!containerWorkspace.equals("/data")) {
+            setup += "set -eo pipefail; shopt -s nullglob; tmp=$(mktemp -d); "
+                    + "trap 'rm -rf -- \"$tmp\"' EXIT; export TMPDIR=$tmp; cd \"$tmp\"; ";
+        }
+        List<String> command = new ArrayList<>(List.of("bash", "-c", setup + script,
+                "extrarnas", containerWorkspace));
+        Collections.addAll(command, arguments);
+        execCore(command.toArray(String[]::new));
+    }
+
     public void rnaView() throws InterruptedException {
-        String shellCmd = "mkdir -p /data/rnaview-output && "
+        String shellCmd = "mkdir -p \"$workspace\"/rnaview-output && "
                 + "cd /home/RNAView/bin && "
-                + "for file in " + this.preprocessingPath + "/*.pdb; do "
+                + "for file in \"$workspace/preprocessed\"/*.pdb; do "
                 + "filename=$(basename \"$file\"); "
                 + "prefix=\"${filename%.*}\"; "
                 + "./rnaview \"$file\"; "
-                + "find " + this.preprocessingPath + " -maxdepth 1 -type f -name \"${prefix}.*\" "
+                + "find \"$workspace/preprocessed\" -maxdepth 1 -type f -name \"${prefix}.*\" "
                 + "! -name \"${prefix}.pdb\" ! -name \"${prefix}.cif\" "
-                + "-newer \"$file\" -exec mv {} /data/rnaview-output/ \\;; "
+                + "-newer \"$file\" -exec mv {} \"$workspace\"/rnaview-output/ \\;; "
                 + "done";
 
-        // Create exec command
-        ExecCreateCmdResponse execCreateCmdResponse = dockerClient.execCreateCmd(container.getId()).withAttachStdout(true).withAttachStderr(true).withCmd("bash", "-c", shellCmd).exec();
-
-        // Start and attach to output
-        dockerClient.execStartCmd(execCreateCmdResponse.getId()).exec(new ExecStartResultCallback(System.out, System.err)).awaitCompletion();
+        runToolInInstallDirectory("rnaView", shellCmd);
     }
 
     public void rnapolisAnnotator() throws InterruptedException {
         String shellCmd =
-                "mkdir -p /data/rnapolis-output && " +
-                        "for file in " + this.preprocessingPath + "/*.pdb; do " +
+                "mkdir -p \"$workspace\"/rnapolis-output && " +
+                        "for file in \"$workspace/preprocessed\"/*.pdb; do " +
                         "    filename=$(basename \"$file\"); " +
                         "    name=\"${filename%.*}\"; " +
-                        "    annotator -e \"$file\" | sed 's/^[ \t]*//' > \"/data/rnapolis-output/${name}.3db\"; " +
+                        "    annotator -e \"$file\" | sed 's/^[ \t]*//' > \"$workspace/rnapolis-output/${name}.3db\"; " +
                         "done";
 
-        // Create exec command
-        ExecCreateCmdResponse execCreateCmdResponse = dockerClient.execCreateCmd(container.getId()).withAttachStdout(true).withAttachStderr(true).withCmd("bash", "-c", shellCmd).exec();
-
-        // Start and attach to output
-        dockerClient.execStartCmd(execCreateCmdResponse.getId()).exec(new ExecStartResultCallback(System.out, System.err)).awaitCompletion();
+        runTool(shellCmd);
     }
     
     public void baRNAba() throws InterruptedException {
         String shellCmd =
-                "mkdir -p /data/barnaba-output && " +
-                        "for file in " + this.preprocessingPath + "/*.pdb; do " +
+                "mkdir -p \"$workspace\"/barnaba-output && " +
+                        "for file in \"$workspace/preprocessed\"/*.pdb; do " +
                         "filename=$(basename \"$file\"); " +
                         "name=\"${filename%.}\"; " +
-                        "./barnaba/bin/barnaba ANNOTATE --pdb \"$file\" 2> ${name}.err;" +
+                        "/home/barnaba/bin/barnaba ANNOTATE --pdb \"$file\" 2> ${name}.err;" +
                         "cat ${name}.err outfile.ANNOTATE.pairing.out > ${name}.pairing.out;" +
                         "cat ${name}.err outfile.ANNOTATE.stacking.out >> ${name}.stacking.out;" +
-                        "mv ${name}.pairing.out \"/data/barnaba-output/${name}.ANNOTATE.pairing.out\"; " +
-                        "mv ${name}.stacking.out \"/data/barnaba-output/${name}.ANNOTATE.stacking.out\"; " +
+                        "mv ${name}.pairing.out \"$workspace/barnaba-output/${name}.ANNOTATE.pairing.out\"; " +
+                        "mv ${name}.stacking.out \"$workspace/barnaba-output/${name}.ANNOTATE.stacking.out\"; " +
                         "done";
 
-        // Create exec command
-        ExecCreateCmdResponse execCreateCmdResponse = dockerClient.execCreateCmd(container.getId()).withAttachStdout(true).withAttachStderr(true).withCmd("bash", "-c", shellCmd).exec();
-
-        // Start and attach to output
-        dockerClient.execStartCmd(execCreateCmdResponse.getId()).exec(new ExecStartResultCallback(System.out, System.err)).awaitCompletion();
+        runTool(shellCmd);
     }
 
     public void bpnet() throws InterruptedException {
-        String shellCmd = "mkdir -p /data/bpnet-output && "
+        String shellCmd = "mkdir -p \"$workspace\"/bpnet-output && "
                 + "cd /home/bpnet/bin && "
-                + "for file in " + this.preprocessingPath + "/*.pdb; do "
+                + "for file in \"$workspace/preprocessed\"/*.pdb; do "
                 + "  filename=$(basename \"$file\"); "
                 + "  prefix=\"${filename%.*}\"; "
                 + "  tmpdir=$(mktemp -d /tmp/bpnetXXXXXX); "
@@ -467,39 +538,31 @@ public class DockerController {
                 + "  for output in \"$tmpdir\"/*; do "
                 + "    outname=$(basename \"$output\"); "
                 + "    [ \"$outname\" = \"$filename\" ] && continue; "
-                + "    mv \"$output\" \"/data/bpnet-output/${prefix}.$outname\"; "
+                + "    mv \"$output\" \"$workspace/bpnet-output/${prefix}.$outname\"; "
                 + "  done; "
                 + "  rm -rf \"$tmpdir\"; "
                 + "done";
 
 
-        // Create exec command
-        ExecCreateCmdResponse execCreateCmdResponse = dockerClient.execCreateCmd(container.getId()).withAttachStdout(true).withAttachStderr(true).withCmd("bash", "-c", shellCmd).exec();
-
-        // Start and attach to output
-        dockerClient.execStartCmd(execCreateCmdResponse.getId()).exec(new ExecStartResultCallback(System.out, System.err)).awaitCompletion();
+        runToolInInstallDirectory("bpnet", shellCmd);
     }
 
     public void fr3d() throws InterruptedException {
         String shellCmd =
                 "cd /home/fr3d-python/fr3d/classifiers/ && " +
-                        "for file in " + this.preprocessingPath + "/*.cif; do " +
+                        "for file in \"$workspace/preprocessed\"/*.cif; do " +
                         "filename=$(basename \"$file\" .cif); " +
-                        "python NA_pairwise_interactions.py -o /data/fr3d-output/ -f ebi_json --input " + this.preprocessingPath + " ${filename}.cif; " +
-                      //  "mv /data/fr3d-output/${filename}_*_basepair.json /data/fr3d-output/${filename}_basepair.json; " +
+                        "python NA_pairwise_interactions.py -o \"$workspace\"/fr3d-output/ -f ebi_json --input \"$workspace/preprocessed\" ${filename}.cif; " +
+                      //  "mv \"$workspace\"/fr3d-output/${filename}_*_basepair.json \"$workspace\"/fr3d-output/${filename}_basepair.json; " +
                         "done";
 
-        // Create exec command
-        ExecCreateCmdResponse execCreateCmdResponse = dockerClient.execCreateCmd(container.getId()).withAttachStdout(true).withAttachStderr(true).withCmd("bash", "-c", shellCmd).exec();
-
-        // Start and attach to output
-        dockerClient.execStartCmd(execCreateCmdResponse.getId()).exec(new ExecStartResultCallback(System.out, System.err)).awaitCompletion();
+        runToolInInstallDirectory("fr3d", shellCmd);
     }
 
     public void x3dnaBy(String containerName) throws InterruptedException, IOException {
         String shellCmd =
                 "set -e; cd /data; mkdir -p x3dna-output; mkdir -p x3dna-tmp; cd x3dna-tmp;" +
-                        "for file in " + this.preprocessingPath + "/*.pdb; do " +
+                        "for file in " + preprocessingPath + "/*.pdb; do " +
                         "  filename=$(basename \"$file\"); " +
                         "  prefix=\"${filename%.*}\"; " +
                         // EXAMPLE x3dna-dssr -i=/data/1YMO.pdb --pair-only --json -o=ex.json
@@ -514,28 +577,20 @@ public class DockerController {
 
     public void mcAnnotate() throws InterruptedException {
         String shellCmd =
-                "mkdir -p /data/mc-annotate-output && " +
-                        "for file in " + this.preprocessingPath + "/*.pdb; do " +
+                "mkdir -p \"$workspace\"/mc-annotate-output && " +
+                        "for file in \"$workspace/preprocessed\"/*.pdb; do " +
                         "filename=$(basename \"$file\"); " +
-                        "/home/MC-Annotate/MC-Annotate \"$file\" > /data/mc-annotate-output/${filename%.*}.txt; " +
+                        "/home/MC-Annotate/MC-Annotate \"$file\" > \"$workspace\"/mc-annotate-output/${filename%.*}.txt; " +
                         "done";
-        // Create exec command
-        ExecCreateCmdResponse execCreateCmdResponse = dockerClient.execCreateCmd(container.getId()).withAttachStdout(true).withAttachStderr(true).withCmd("bash", "-c", shellCmd).exec();
-        // Start and attach to output
-        dockerClient.execStartCmd(execCreateCmdResponse.getId()).exec(new ExecStartResultCallback(System.out, System.err)).awaitCompletion();
+        runTool(shellCmd);
     }
 
     public void beem(String cifFile) throws InterruptedException {
         logger.info("Running BeEM conversion from mmCIF to bundled PDB files: " + cifFile);
         // call BeEM
-        String shellCmd = "cd /data && /home/BeEM/BeEM" + " " + cifFile + " -outfmt=1";
+        String shellCmd = "cd \"$workspace\" && /home/BeEM/BeEM \"$2\" -outfmt=1";
 
-        // Create exec command
-        ExecCreateCmdResponse execCreateCmdResponse = dockerClient.execCreateCmd(container.getId()).withAttachStdout(true).withAttachStderr(true).withCmd("bash", "-c", shellCmd).exec();
-
-        // Start and attach to output
-        dockerClient.execStartCmd(execCreateCmdResponse.getId()).exec(new ExecStartResultCallback(System.out, System.err)).awaitCompletion();
-        //this.buildMappingsCSV();
+        runTool(shellCmd, cifFile);
     }
 
     private Path findMappingFile(String pdbID) throws IOException {

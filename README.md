@@ -112,17 +112,38 @@ Run the command-line version with the input CSV, output directory, and comma-sep
 java -jar target/EXTRARNAS-cli.jar -i <input.csv> -o <output-directory> -t rw,ra,ba
 java -jar target/EXTRARNAS-cli.jar -h
 ```
-The help message will print:
+### Parallel CLI calls
+
+Use `--shared-core <root>` to start or reuse the persistent Docker container
+`extrarnas-cli-shared-core`. Give each concurrent invocation its own existing
+workspace below the same root. The CSV may be anywhere. For example, two
+Python workers can each launch one of these commands:
+
 ```bash
-java -jar .\EXTRARNAS-0.0.1-SNAPSHOT-cli.jar -h         
-usage: java -jar EXTRARNAS-cli.jar -i <input.csv> -o <output-directory> -t
-            <tools> [Options]
- -h         print help
- -i <arg>   input csv file with molecules to process
- -o <arg>   output directory
- -t <arg>   comma-separated tools [ma,ra,x3,rw,ba,bp,fr]
+java -jar target/EXTRARNAS-cli.jar --shared-core /jobs -o /jobs/study-A -i a.csv -t ra,ba
+java -jar target/EXTRARNAS-cli.jar --shared-core /jobs -o /jobs/study-B -i b.csv -t ra,ba
 ```
 
+Each call processes all structures already preprocessed in its workspace.
+Overlapping active workspaces (including an ancestor or descendant) cause a
+nonzero exit before import. Use one host and one local root per shared core.
+Start the CLI from the directory containing the Docker build context if the
+core image needs building. The ordinary CLI and GUI have their own container
+lifecycle. DSSR (`x3`) requires the ordinary mode. RNAView, BPNet and FR3D
+each run one instance at a time inside the shared core because they use a
+shared installation directory.
+
+The core stays running after the last CLI exits. Once all jobs have finished,
+`docker stop extrarnas-cli-shared-core` stops it; the next shared call restarts
+it. To switch roots or use a rebuilt image, remove the stopped container
+with `docker rm extrarnas-cli-shared-core`.
+
+If a CLI is killed, its Docker process can still be writing. The root keeps
+a `.extrarnas-job-*.lock` file containing the relative workspace path. For
+recovery, allow other jobs to finish, stop the shared core to end any
+orphan processes, then remove the abandoned reservation identified in the
+CLI error. Check partial results before reusing that workspace. Keep
+the root's `.extrarnas-startup.lock` file in place between runs.
 
 ## Usage
 
