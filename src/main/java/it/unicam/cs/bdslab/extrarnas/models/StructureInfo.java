@@ -12,11 +12,11 @@ public class StructureInfo {
     public String error;
 
     public StructureInfo(String name, String chain, String location, StructureStatus status) {
-        this(name, chain, "0", location, status, "");
+        this(name, chain, "1", location, status, "");
     }
 
     public StructureInfo(String name, String chain, String location, StructureStatus status, String error) {
-        this(name, chain, "0", location, status, error);
+        this(name, chain, "1", location, status, error);
     }
 
     public StructureInfo(String name, String chain, String model, String location,
@@ -72,6 +72,6 @@ public class StructureInfo {
 
     @Override
     public String toString() {
-        return name + "_" + chain;
+        return name + "_" + chain + "_" + model;
     }
 }

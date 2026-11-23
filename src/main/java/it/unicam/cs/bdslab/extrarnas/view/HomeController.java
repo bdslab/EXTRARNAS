@@ -387,7 +387,7 @@ public class HomeController {
 
     private List<String> expandModelFilter(String modelFilter) {
         if (modelFilter == null || modelFilter.isBlank() || modelFilter.equals("*")) {
-            return List.of(modelFilter == null || modelFilter.isBlank() ? "0" : modelFilter);
+            return List.of(modelFilter == null || modelFilter.isBlank() ? "1" : modelFilter);
         }
         return Arrays.stream(modelFilter.split(";"))
                 .map(String::trim)

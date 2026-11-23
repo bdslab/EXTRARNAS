@@ -127,7 +127,7 @@ public class DockerController {
     /**
      * Reads the single CSV and processes potentially many PDB rows.
      * CSV: col0 = PDB ID, col1 = auth chain filter (e.g., "A;B"), col2 = model filter
-     * (e.g., "0;1" or "*"). Output: one PDB and one mmCIF file per retained model and chain.
+     * (e.g., "1;2" or "*"). Output: one PDB and one mmCIF file per retained model and chain.
      */
     private List<CsvRowResult> processCsvAndFilterPdbs(Path csvFile,
                                                        CsvPreprocessingListener listener) throws IOException {
@@ -230,7 +230,7 @@ public class DockerController {
                     logger.severe("Skipping invalid CSV row: " + line);
                     continue;
                 }
-                String model = cols.length >= 3 && !cols[2].isBlank() ? cols[2].trim() : "0";
+                String model = cols.length >= 3 && !cols[2].isBlank() ? cols[2].trim() : "1";
                 rows.add(new CsvInputRow(cols[0].trim(), cols[1].trim(), model, line));
             }
         }
@@ -744,7 +744,7 @@ public class DockerController {
         var chainId = chain.getName() == null || chain.getName().isBlank()
                 ? chain.getId()
                 : chain.getName();
-        var dst = preprocessedFolder.resolve(pdbID + "_" + chainId + "_" + model);
+        var dst = preprocessedFolder.resolve(new PreprocessedStructureName(pdbID, chainId, model).baseName());
         bioJavaController.save(f, dst);
         logger.info("Saved filtered RNA structure for " + pdbID + ": auth chain " + chainId
                 + ", source PDB " + pdbID + ", output base path " + dst);
@@ -753,7 +753,7 @@ public class DockerController {
     private void save(Structure structure, Path preprocessedFolder, String pdbID,
                       String originalAuthChain, String bundleChain, String bundleFile, int model) throws Exception {
         // Keep the BeEM one-character chain inside the PDB, but use the original auth chain in the output name.
-        var dst = preprocessedFolder.resolve(pdbID + "_" + originalAuthChain + "_" + model);
+        var dst = preprocessedFolder.resolve(new PreprocessedStructureName(pdbID, originalAuthChain, model).baseName());
         bioJavaController.save(structure, dst);
         logger.info("Saved filtered RNA structure for " + pdbID + ": auth chain " + originalAuthChain
                 + ", bundle chain " + bundleChain + ", source bundle " + bundleFile

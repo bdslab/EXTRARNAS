@@ -99,17 +99,9 @@ public class ExtendedBPSEQExportController {
 
     private BioJavaController.FullChainSequence loadFullChainSequence(
             Path sharedDirectory, String baseName) throws IOException {
-        String[] parts = baseName.split("_", -1);
-        if (parts.length < 2 || parts[0].isBlank() || parts[1].isBlank()) {
-            throw new IOException("Cannot determine chain from tool output name: " + baseName);
-        }
-        String pdbId = parts[0];
-        int chainEnd = parts.length;
-        int model = 0;
-        if (parts.length >= 3 && parts[chainEnd - 1].matches("\\d+")) {
-            model = Integer.parseInt(parts[--chainEnd]);
-        }
-        String chainId = String.join("_", Arrays.copyOfRange(parts, 1, chainEnd));
+        var name = PreprocessedStructureName.parse(baseName).orElseThrow(() ->
+                new IOException("Expected <ID>_<CHAIN>_<MODEL> with a positive model number: " + baseName));
+        String pdbId = name.pdbId();
         Path cifPath = sharedDirectory.resolve(pdbId + ".cif");
         // If the Cif file does not exist and there is no PDB file, we have an error.
         // If the Cif file does not exist but there is a PDB file, we have a manual PDB
@@ -122,7 +114,7 @@ public class ExtendedBPSEQExportController {
                 cifPath = sharedDirectory.resolve(pdbId + ".pdb");
             }
         }
-        return BioJavaController.getInstance().readFullChainSequence(cifPath, chainId, model);
+        return BioJavaController.getInstance().readFullChainSequence(cifPath, name.chain(), name.modelIndex());
     }
 
     public List<ExportItem> loadStructures(TOOL tool, Path sharedDirectory) throws IOException {

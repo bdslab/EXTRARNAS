@@ -76,20 +76,21 @@ public class BioJavaController {
         return structures;
     }
 
-    private Set<Integer> parseModelFilter(String modelFilter, int modelCount) throws IOException {
-        if (modelFilter == null || modelFilter.isBlank() || modelFilter.equals("*")) {
+    static Set<Integer> parseModelFilter(String modelFilter, int modelCount) throws IOException {
+        if ("*".equals(modelFilter)) {
             return java.util.stream.IntStream.range(0, modelCount).boxed()
                     .collect(java.util.stream.Collectors.toCollection(LinkedHashSet::new));
         }
         Set<Integer> models = new LinkedHashSet<>();
-        for (String value : modelFilter.split(";")) {
+        String numbers = modelFilter == null || modelFilter.isBlank() ? "1" : modelFilter;
+        for (String value : numbers.split(";", -1)) {
             try {
                 int model = Integer.parseInt(value.trim());
-                if (model < 0 || model >= modelCount) {
+                if (model < 1 || model > modelCount) {
                     throw new IOException("Requested model " + model
-                            + " is outside the available range 0-" + (modelCount - 1));
+                            + " is outside the available range 1-" + modelCount);
                 }
-                models.add(model);
+                models.add(model - 1);
             } catch (NumberFormatException e) {
                 throw new IOException("Invalid model filter: " + value, e);
             }
@@ -234,7 +235,7 @@ public class BioJavaController {
 
     private List<Chain> chainsInModel(Structure structure, int model, Path path) throws IOException {
         if (model < 0 || model >= structure.nrModels()) {
-            throw new IOException("Model " + model + " is unavailable in " + path);
+            throw new IOException("Model " + (model + 1) + " is unavailable in " + path);
         }
         return structure.getModel(model);
     }
