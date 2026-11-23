@@ -188,7 +188,7 @@ public class BioJavaController {
         if (pdbId == null) {
             throw new IllegalArgumentException("PDB ID must not be null");
         }
-        String normalized = pdbId.trim().toUpperCase(Locale.ROOT);
+        String normalized = pdbId.trim();
         if (!normalized.matches("[A-Z0-9]{4}")) {
             throw new IllegalArgumentException(
                     "PDB ID must contain exactly four alphanumeric characters: " + pdbId);
@@ -198,9 +198,13 @@ public class BioJavaController {
 
     public FullChainSequence readFullChainSequence(Path path, String chainId)
             throws IOException {
+        return readFullChainSequence(path, chainId, 0);
+    }
 
+    public FullChainSequence readFullChainSequence(Path path, String chainId, int model)
+            throws IOException {
         if (path.toString().toLowerCase().endsWith(".pdb")) {
-            return readFullChainSequenceManualPDB(path, chainId);
+            return readFullChainSequenceManualPDB(path, chainId, model);
         }
 
         Structure structure;
@@ -208,20 +212,19 @@ public class BioJavaController {
             structure = cifReader.getStructure(inputStream);
         }
 
-        for (Chain chain : structure.getChains()) {
+        for (Chain chain : chainsInModel(structure, model, path)) {
             if (chainId.equals(chain.getName())) {
                 List<Group> groups = chain.getSeqResGroups().stream().toList();
                 StringBuilder sequence = new StringBuilder(groups.size());
                 List<Boolean> modelled = new ArrayList<>(groups.size());
                 for (Group group : groups) {
-                    sequence.append(group.getPDBName().charAt(0)); // get 1-letter code
+                    sequence.append(group.getChemComp().getOneLetterCode()); // get 1-letter code
                     modelled.add(group.has3D());
                 }
                 List<Group> atoms = chain.getAtomGroups();
                 Map<Integer, Integer> map = new HashMap<>(atoms.size());
-                int i = 0;
                 for (Group a : atoms) {
-                    map.put(a.getResidueNumber().getSeqNum(), i++);
+                    map.put(a.getResidueNumber().getSeqNum(), chain.getEntityInfo().getAlignedResIndex(a, chain) - 1);
                 }
                 return new FullChainSequence(sequence.toString(), modelled, map);
             }
@@ -229,13 +232,20 @@ public class BioJavaController {
         throw new IOException("Chain " + chainId + " was not found in " + path);
     }
 
-    private FullChainSequence readFullChainSequenceManualPDB(Path path, String chainId) throws IOException {
+    private List<Chain> chainsInModel(Structure structure, int model, Path path) throws IOException {
+        if (model < 0 || model >= structure.nrModels()) {
+            throw new IOException("Model " + model + " is unavailable in " + path);
+        }
+        return structure.getModel(model);
+    }
+
+    private FullChainSequence readFullChainSequenceManualPDB(Path path, String chainId, int model) throws IOException {
         Structure structure;
         try (InputStream inputStream = Files.newInputStream(path)) {
             structure = reader.getStructure(inputStream);
         }
-        for (Chain chain : structure.getChains()) {
-            if (chainId.equals(chain.getName()) || chainId.equals(chain.getId())) {
+        for (Chain chain : chainsInModel(structure, model, path)) {
+            if (chainId.equals(chain.getName())) {
                 List<Group> groups = chain.getAtomGroups().stream()
                         .filter(Group::isNucleotide)
                         .toList();
