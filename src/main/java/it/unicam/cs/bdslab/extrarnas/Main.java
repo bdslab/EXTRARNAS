@@ -208,6 +208,8 @@ public class Main extends Application {
     public void openSetup() {
         try {
             load(stage, "/fxml/setup.fxml");
+            stage.setMinWidth(450);
+            stage.setMinHeight(350);
             stage.show();
             stage.centerOnScreen();
         } catch (IOException | URISyntaxException e) {
@@ -218,8 +220,8 @@ public class Main extends Application {
     public void openHome() {
         try {
             stage = load(stage, "/fxml/home.fxml");
-            stage.setMinWidth(900);
-            stage.setMinHeight(600);
+            stage.setMinWidth(800);
+            stage.setMinHeight(450);
             sizeAndCenterHomeStage(stage);
 
             stage.setOnCloseRequest(event -> {

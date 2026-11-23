@@ -16,6 +16,7 @@ import javafx.stage.Stage;
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.util.logging.Logger;
 
@@ -24,7 +25,7 @@ public class SetupController {
     public static final Logger logger = Logger.getLogger(SetupController.class.getName());
 
     @FXML
-    private TextArea sharedDirectoryTextArea;
+    private TextField sharedDirectoryField;
 
     private final IOController ioController = IOController.getInstance();
     private final DockerController dockerController = DockerController.getInstance();
@@ -33,10 +34,8 @@ public class SetupController {
     public void initialize() {
         Path sharedDirectory = ioController.getSharedDirectory();
         if (sharedDirectory != null) {
-            sharedDirectoryTextArea.setText(sharedDirectory.toString());
+            sharedDirectoryField.setText(sharedDirectory.toString());
         }
-        sharedDirectoryTextArea.setEditable(false);
-        sharedDirectoryTextArea.setWrapText(false);
     }
 
     @FXML
@@ -54,29 +53,28 @@ public class SetupController {
 
         File selectedDirectory = directoryChooser.showDialog(getStage());
         if (selectedDirectory != null) {
-            sharedDirectoryTextArea.setText(selectedDirectory.getAbsolutePath());
+            sharedDirectoryField.setText(selectedDirectory.getAbsolutePath());
         }
     }
 
     @FXML
     public void handleNextButtonAction() {
-        String selectedPath = sharedDirectoryTextArea.getText() == null ? "" : sharedDirectoryTextArea.getText().trim();
+        String selectedPath = sharedDirectoryField.getText().strip();
         if (selectedPath.isEmpty()) {
             showAlert(Alert.AlertType.WARNING, "No folder selected", "Select a shared folder before continuing.");
             return;
         }
 
-        Path sharedDirectory = Path.of(selectedPath);
-        if (!Files.isDirectory(sharedDirectory)) {
-            showAlert(Alert.AlertType.ERROR, "Invalid folder", "The selected path is not a valid directory.");
-            return;
-        }
-
         try {
+            Path sharedDirectory = Path.of(selectedPath).toAbsolutePath().normalize();
+            if (!Files.isDirectory(sharedDirectory)) {
+                showAlert(Alert.AlertType.ERROR, "Invalid folder", "Create the workspace folder before continuing.");
+                return;
+            }
             ioController.loadDirectory(sharedDirectory);
             logger.info("Shared folder set to: " + sharedDirectory);
             initializeContainersAndOpenHome(sharedDirectory);
-        } catch (IOException e) {
+        } catch (IOException | InvalidPathException e) {
             showAlert(Alert.AlertType.ERROR, "Setup error", e.getMessage());
         }
     }
@@ -184,7 +182,7 @@ public class SetupController {
     }
 
     private Stage getStage() {
-        return (Stage) sharedDirectoryTextArea.getScene().getWindow();
+        return (Stage) sharedDirectoryField.getScene().getWindow();
     }
 
     private void showAlert(Alert.AlertType alertType, String title, String content) {
