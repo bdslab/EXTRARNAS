@@ -145,6 +145,13 @@ orphan processes, then remove the abandoned reservation identified in the
 CLI error. Check partial results before reusing that workspace. Keep
 the root's `.extrarnas-startup.lock` file in place between runs.
 
+For residues with PDB insertion codes (for example `190`, `190^A` and
+`190^B`), BPSEQ positions refer to the full sequence of the selected chain and
+model.
+Barnaba runs on a temporary renumbered PDB and stores its residue mapping in
+the raw output. Rerun Barnaba to recover ambiguous pairs in older output;
+legacy pairs with unresolved endpoints are skipped with a warning.
+
 ## Usage
 
 To start EXTRARNAS, simply run the jar file via terminal. 

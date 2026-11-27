@@ -511,17 +511,41 @@ public class DockerController {
     }
     
     public void baRNAba() throws InterruptedException {
-        String shellCmd =
-                "mkdir -p \"$workspace\"/barnaba-output && " +
-                        "for file in \"$workspace/preprocessed\"/*.pdb; do " +
-                        "filename=$(basename \"$file\"); " +
-                        "name=\"${filename%.}\"; " +
-                        "/home/barnaba/bin/barnaba ANNOTATE --pdb \"$file\" 2> ${name}.err;" +
-                        "cat ${name}.err outfile.ANNOTATE.pairing.out > ${name}.pairing.out;" +
-                        "cat ${name}.err outfile.ANNOTATE.stacking.out >> ${name}.stacking.out;" +
-                        "mv ${name}.pairing.out \"$workspace/barnaba-output/${name}.ANNOTATE.pairing.out\"; " +
-                        "mv ${name}.stacking.out \"$workspace/barnaba-output/${name}.ANNOTATE.stacking.out\"; " +
-                        "done";
+        // Barnaba reports resSeq without the PDB insertion code.
+        String shellCmd = """
+                set -e
+                shopt -s nullglob
+                scratch=$(mktemp -d)
+                (
+                    trap 'rm -rf -- "$scratch"' EXIT
+                    cd "$scratch"
+                    mkdir -p "$workspace/barnaba-output"
+                    for file in "$workspace/preprocessed"/*.pdb; do
+                        filename=${file##*/}
+                        input=${filename%.pdb}.compact.pdb
+                        : > residue-map
+                        awk '
+                            /^(ATOM  |HETATM)/ {
+                                residue = substr($0, 22, 6)
+                                if (residue != previous) {
+                                    if (++indexNumber > 9999) exit 1
+                                    previous = residue
+                                    insertion = substr(residue, 6, 1)
+                                    printf "# residue-map %d %d %s\\n", indexNumber, substr(residue, 2, 4), insertion > "residue-map"
+                                }
+                                $0 = substr($0, 1, 22) sprintf("%4d ", indexNumber) substr($0, 28)
+                            }
+                            { print }
+                        ' "$file" > "$input"
+                        /home/barnaba/bin/barnaba ANNOTATE --pdb "$input" 2> barnaba.err
+                        for kind in pairing stacking; do
+                            cat residue-map barnaba.err "outfile.ANNOTATE.$kind.out" > "$input.ANNOTATE.$kind.out"
+                            mv "$input.ANNOTATE.$kind.out" "$workspace/barnaba-output/"
+                            rm "outfile.ANNOTATE.$kind.out"
+                        done
+                    done
+                )
+                """;
 
         runTool(shellCmd);
     }

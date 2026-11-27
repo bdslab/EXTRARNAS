@@ -20,6 +20,7 @@ import it.unicam.cs.bdslab.extrarnas.parser.listeners.rnaview.RNAviewGrammarLexe
 import it.unicam.cs.bdslab.extrarnas.parser.listeners.rnaview.RNAviewGrammarParser;
 import it.unicam.cs.bdslab.extrarnas.parser.listeners.x3dna.JSONX3dnaListener;
 import it.unicam.cs.bdslab.extrarnas.parser.models.ExtendedRNASecondaryStructure;
+import it.unicam.cs.bdslab.extrarnas.parser.models.Pair;
 import it.unicam.cs.bdslab.extrarnas.parser.output.RNASecondaryStructurePrinter;
 import it.unicam.cs.bdslab.extrarnas.view.utils.TOOL;
 import org.antlr.v4.runtime.CharStreams;
@@ -31,6 +32,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.*;
+import java.util.function.Predicate;
 import java.util.logging.Logger;
 import java.util.stream.Stream;
 
@@ -66,18 +68,19 @@ public class ExtendedBPSEQExportController {
         int exported = 0;
         for (ExportItem item : structures) {
             logger.info("Exporting structure " + item.baseName() + item.suffix() + " for tool " + tool.getName());
-            BioJavaController.FullChainSequence fullSequence =
-                    loadFullChainSequence(sharedDirectory, item.baseName());
-
-            if (tool == TOOL.FR3D || tool == TOOL.X3DNA) {
-                item.structure().remapPositions(fullSequence::remapSeqId);
+            if (tool != TOOL.X3DNA) {
+                var fullSequence = loadFullChainSequence(sharedDirectory, item.baseName());
+                if (tool == TOOL.RNAPOLIS_ANNOTATOR || tool == TOOL.RNAVIEW) {
+                    item.structure().remapPositions(fullSequence::originalIndexForCompactedIndex);
+                }
+                if (tool == TOOL.FR3D) {
+                    item.structure().remapPositions(fullSequence::remapSeqId);
+                }
+                if (tool == TOOL.BARNABA) {
+                    remapBarnaba(item, fullSequence);
+                }
+                item.structure().setSequence(fullSequence.sequence());
             }
-
-            if (tool == TOOL.RNAPOLIS_ANNOTATOR || tool == TOOL.RNAVIEW) {
-                item.structure().remapPositions(fullSequence::originalIndexForCompactedIndex);
-            }
-
-            item.structure().setSequence(fullSequence.sequence());
 
             if (secondaryStrcutureFormat != null) {
                 String content = printer.printCanonicalBPSEQ(item.structure());
@@ -158,15 +161,59 @@ public class ExtendedBPSEQExportController {
         return result;
     }
 
-    
+    private void remapBarnaba(ExportItem item, BioJavaController.FullChainSequence fullSequence) {
+        var residueMap = item.barnabaResidues();
+        Map<Integer, Integer> positions = new HashMap<>();
+        var structure = item.structure();
+        for (var pair : structure.getPairs()) {
+            for (int number : new int[]{pair.getPos1(), pair.getPos2()}) {
+                positions.computeIfAbsent(number, key -> {
+                    var residue = residueMap == null
+                            ? new BarnabaCustomListener.PdbResidue(key, "")
+                            : residueMap.get(key);
+                    if (residue == null || (residueMap == null && fullSequence.hasInsertionsAt(key))) {
+                        return -1;
+                    }
+                    try {
+                        return fullSequence.remapResidue(residue.number(), residue.insertion());
+                    } catch (IllegalArgumentException e) {
+                        return -1;
+                    }
+                });
+            }
+        }
+        int count = structure.getPairs().size();
+        Predicate<Pair> unresolved =
+                pair -> positions.get(pair.getPos1()) < 0 || positions.get(pair.getPos2()) < 0;
+        structure.getPairs().removeIf(unresolved);
+        structure.getCanonical().removeIf(unresolved);
+        if (count > structure.getPairs().size()) {
+            logger.warning("Skipped " + (count - structure.getPairs().size())
+                    + " Barnaba pairs with unresolved residues in " + item.baseName());
+        }
+        structure.remapPositions(positions::get);
+    }
+
     private List<ExportItem> parseBarnaba(Path folder) throws IOException {
-        List<ExportItem> result = new ArrayList<>();
+        String compactSuffix = ".compact.pdb.ANNOTATE.pairing.out";
+        Map<String, Path> filesByBaseName = new TreeMap<>();
         for (Path file : listFiles(folder, ".ANNOTATE.pairing.out")) {
+            String baseName = baseNameFor(TOOL.BARNABA, file);
+            if (file.getFileName().toString().endsWith(compactSuffix)) {
+                filesByBaseName.put(baseName, file);
+            } else {
+                filesByBaseName.putIfAbsent(baseName, file);
+            }
+        }
+        List<ExportItem> result = new ArrayList<>();
+        for (var entry : filesByBaseName.entrySet()) {
+            Path file = entry.getValue();
             var lexer = new BarnabaGrammarLexer(CharStreams.fromPath(file));
             var parser = new BarnabaGrammarParser(new CommonTokenStream(lexer));
             var listener = new BarnabaCustomListener();
             ParseTreeWalker.DEFAULT.walk(listener, parser.barnabaFile());
-            result.add(new ExportItem(baseNameFor(TOOL.BARNABA, file), "", listener.getStructure()));
+            var residueMap = file.getFileName().toString().endsWith(compactSuffix) ? listener.getResidueMap() : null;
+            result.add(new ExportItem(entry.getKey(), "", listener.getStructure(), residueMap));
         }
         return result;
     }
@@ -200,9 +247,16 @@ public class ExtendedBPSEQExportController {
         for (Path file : listFiles(folder, ".json")) {
             var lexer = new JSONLexer(CharStreams.fromPath(file));
             var parser = new JSONParser(new CommonTokenStream(lexer));
-            var listener = new JSONX3dnaListener();
-            ParseTreeWalker.DEFAULT.walk(listener, parser.json());
-            result.add(new ExportItem(baseNameFor(TOOL.X3DNA, file), "", listener.getStructure()));
+            String name = baseNameFor(TOOL.X3DNA, file);
+            var sequence = loadFullChainSequence(folder.getParent(), name);
+            var listener = new JSONX3dnaListener(sequence::remapResidue);
+            try {
+                ParseTreeWalker.DEFAULT.walk(listener, parser.json());
+            } catch (IllegalArgumentException ex) {
+                throw new IOException("Cannot export " + file + ": " + ex.getMessage(), ex);
+            }
+            listener.getStructure().setSequence(sequence.sequence());
+            result.add(new ExportItem(name, "", listener.getStructure()));
         }
         return result;
     }
@@ -239,7 +293,8 @@ public class ExtendedBPSEQExportController {
         String cleaned = switch (tool) {
             case RNAVIEW -> stripSuffixes(name, ".pdb.out", ".out");
             case RNAPOLIS_ANNOTATOR -> stripSuffixes(name, ".3db");
-            case BARNABA -> stripSuffixes(name, ".pdb.ANNOTATE.pairing.out", ".pdb.ANNOTATE.stacking.out", ".out", ".cif.ANNOTATE.pairing.out");
+            case BARNABA -> stripSuffixes(name, ".compact.pdb.ANNOTATE.pairing.out",
+                    ".pdb.ANNOTATE.pairing.out", ".cif.ANNOTATE.pairing.out");
             case BPNET -> {
                 String bpnetName = stripSuffixes(name, ".out");
                 int split = bpnetName.indexOf('.');
@@ -284,6 +339,10 @@ public class ExtendedBPSEQExportController {
                 .toUpperCase(Locale.ROOT);
     }
 
-    public record ExportItem(String baseName, String suffix, ExtendedRNASecondaryStructure structure) {
+    public record ExportItem(String baseName, String suffix, ExtendedRNASecondaryStructure structure,
+                             Map<Integer, BarnabaCustomListener.PdbResidue> barnabaResidues) {
+        public ExportItem(String baseName, String suffix, ExtendedRNASecondaryStructure structure) {
+            this(baseName, suffix, structure, null);
+        }
     }
 }

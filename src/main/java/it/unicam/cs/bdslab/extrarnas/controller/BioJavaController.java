@@ -218,16 +218,17 @@ public class BioJavaController {
                 List<Group> groups = chain.getSeqResGroups().stream().toList();
                 StringBuilder sequence = new StringBuilder(groups.size());
                 List<Boolean> modelled = new ArrayList<>(groups.size());
+                Map<Integer, Integer> map = new HashMap<>();
+                Map<Integer, Map<String, Integer>> insertions = new HashMap<>();
                 for (Group group : groups) {
-                    sequence.append(group.getChemComp().getOneLetterCode()); // get 1-letter code
+                    int position = modelled.size();
+                    sequence.append(group.getChemComp().getOneLetterCode());
                     modelled.add(group.has3D());
+                    if (group.has3D()) {
+                        recordPosition(group, position, map, insertions);
+                    }
                 }
-                List<Group> atoms = chain.getAtomGroups();
-                Map<Integer, Integer> map = new HashMap<>(atoms.size());
-                for (Group a : atoms) {
-                    map.put(a.getResidueNumber().getSeqNum(), chain.getEntityInfo().getAlignedResIndex(a, chain) - 1);
-                }
-                return new FullChainSequence(sequence.toString(), modelled, map);
+                return new FullChainSequence(sequence.toString(), modelled, map, insertions);
             }
         }
         throw new IOException("Chain " + chainId + " was not found in " + path);
@@ -248,30 +249,70 @@ public class BioJavaController {
         for (Chain chain : chainsInModel(structure, model, path)) {
             if (chainId.equals(chain.getName())) {
                 List<Group> groups = chain.getAtomGroups().stream()
-                        .filter(Group::isNucleotide)
+                        .filter(BioJavaController::isPdbSequenceNucleotide)
                         .toList();
                 List<Character> sequence = new ArrayList<>(groups.size());
                 List<Boolean> modelled = new ArrayList<>(groups.size());
                 Map<Integer, Integer> map = new HashMap<>(groups.size());
 
+                Map<Integer, Map<String, Integer>> insertions = new HashMap<>();
                 int k = 0;
                 for (Group group : groups) {
-                    sequence.add(group.getPDBName().charAt(0)); // get 1-letter code
+                    String code = group.getChemComp().getOneLetterCode();
+                    sequence.add(code != null && code.length() == 1 && !" ?".contains(code)
+                            ? code.charAt(0) : group.getPDBName().charAt(0));
                     modelled.add(group.has3D());
-                    map.put(group.getResidueNumber().getSeqNum(), k++);
+                    recordPosition(group, k++, map, insertions);
                 }
                 return new FullChainSequence(sequence.stream()
                             .map(Object::toString)
                             .collect(Collectors.joining())
                         , modelled
-                        , map);
+                        , map, insertions);
             }
         }
         throw new IOException("Chain " + chainId + " was not found in " + path);
     }
 
 
-    public record FullChainSequence(String sequence, List<Boolean> modelled, Map<Integer, Integer> map) {
+    private static boolean isPdbSequenceNucleotide(Group group) {
+        if (group.isNucleotide()) return true;
+        // BioJava may type a modified polymer residue (e.g. 4PLX GTP) as HETATM.
+        String parent = group.getChemComp().getMonNstdParentCompId();
+        return parent != null && Set.of("A", "C", "G", "U", "DA", "DC", "DG", "DT").contains(parent);
+    }
+
+    private static void recordPosition(Group group, int position, Map<Integer, Integer> map,
+                                       Map<Integer, Map<String, Integer>> insertions) {
+        var residue = group.getResidueNumber();
+        Character code = residue.getInsCode();
+        if (code == null || code == ' ') {
+            map.put(residue.getSeqNum(), position);
+        } else {
+            insertions.computeIfAbsent(residue.getSeqNum(), ignored -> new HashMap<>())
+                    .put(code.toString(), position);
+        }
+    }
+
+    public record FullChainSequence(String sequence, List<Boolean> modelled, Map<Integer, Integer> map,
+                                    Map<Integer, Map<String, Integer>> insertions) {
+        public FullChainSequence(String sequence, List<Boolean> modelled, Map<Integer, Integer> map) {
+            this(sequence, modelled, map, Map.of());
+        }
+
+        public boolean hasInsertionsAt(int number) {
+            return insertions.containsKey(number);
+        }
+
+        public int remapResidue(int number, String insertion) {
+            Integer position = insertion == null || insertion.isBlank() ? map.get(number)
+                    : insertions.getOrDefault(number, Map.of()).get(insertion);
+            if (position == null) {
+                throw new IllegalArgumentException("Unmapped author residue " + number + (insertion == null || insertion.isBlank() ? "" : "^" + insertion));
+            }
+            return position;
+        }
+
         public FullChainSequence {
             modelled = List.copyOf(modelled);
             if (sequence.length() != modelled.size()) {
@@ -279,7 +320,7 @@ public class BioJavaController {
             }
         }
         public int remapSeqId(int i) {
-            return map.get(i);
+            return remapResidue(i, "");
         }
         public int originalIndexForCompactedIndex(int compactedIndex) {
             int compacted = 0;

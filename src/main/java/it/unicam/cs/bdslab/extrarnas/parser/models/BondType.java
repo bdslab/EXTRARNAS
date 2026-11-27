@@ -87,7 +87,10 @@ public enum BondType {
             if (b.info.equalsIgnoreCase(text)) {
                 return b;
             }
-            // Sometimes the tool might provide SH or HS based on the order of edges, so we can also check for reversed edge order
+            // The twelve output classes group the two orderings of an edge pair.
+            if (text.length() == 3 && b.info.equalsIgnoreCase("" + text.charAt(0) + text.charAt(2) + text.charAt(1))) {
+                return b;
+            }
             if (text.length() == 4 &&b.info.equalsIgnoreCase(String.valueOf(text.charAt(0)) +
                     text.charAt(2) +
                     text.charAt(3)
