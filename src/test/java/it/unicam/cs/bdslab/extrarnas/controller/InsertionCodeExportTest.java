@@ -42,9 +42,17 @@ class InsertionCodeExportTest {
                 {"pairs":[{"nt1":"A.G190","nt2":"A.C190^A","LW":"cWW"},
                           {"nt1":"A.A-1","nt2":"A.U190^B","LW":"cWW"}]}
                 """);
+        var fr3d = Files.createDirectory(workspace.resolve("fr3d-output"));
+        Files.writeString(fr3d.resolve("TEST_A_1_basepair.txt"), """
+                X|1|A|G|190	cWW	X|1|A|C|190|||A	0
+                X|1|A|A|-1	cWW	X|1|A|U|190|||B	0
+                X|1|A|C|190|||A	cWW	X|1|A|G|190	0
+                """);
         var exporter = ExtendedBPSEQExportController.getInstance();
-        exporter.exportForTool(TOOL.X3DNA, workspace, BPSEQ, null);
-        assertEquals(List.of("1 A 4", "2 G 3", "3 C 2", "4 U 1"),
-                Files.readAllLines(workspace.resolve("output/TEST_A_1_X3DNA.bpseq.txt")));
+        for (var tool : List.of(TOOL.FR3D, TOOL.X3DNA)) {
+            exporter.exportForTool(tool, workspace, BPSEQ, null);
+            Path output = workspace.resolve("output/TEST_A_1_" + tool.getName() + ".bpseq.txt");
+            assertEquals(List.of("1 A 4", "2 G 3", "3 C 2", "4 U 1"), Files.readAllLines(output));
+        }
     }
 }

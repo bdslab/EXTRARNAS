@@ -574,10 +574,11 @@ public class DockerController {
     public void fr3d() throws InterruptedException {
         String shellCmd =
                 "cd /home/fr3d-python/fr3d/classifiers/ && " +
+                        "mkdir -p \"$workspace/fr3d-output\" && " +
                         "for file in \"$workspace/preprocessed\"/*.cif; do " +
-                        "filename=$(basename \"$file\" .cif); " +
-                        "python NA_pairwise_interactions.py -o \"$workspace\"/fr3d-output/ -f ebi_json --input \"$workspace/preprocessed\" ${filename}.cif; " +
-                      //  "mv \"$workspace\"/fr3d-output/${filename}_*_basepair.json \"$workspace\"/fr3d-output/${filename}_basepair.json; " +
+                        "  [ -f \"$file\" ] || continue; " +
+                        "  python NA_pairwise_interactions.py -o \"$workspace/fr3d-output\" -f txt " +
+                        "    --input \"$workspace/preprocessed\" \"${file##*/}\" || exit 1; " +
                         "done";
 
         runToolInInstallDirectory("fr3d", shellCmd);

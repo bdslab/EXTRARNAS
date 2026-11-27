@@ -147,7 +147,8 @@ the root's `.extrarnas-startup.lock` file in place between runs.
 
 For residues with PDB insertion codes (for example `190`, `190^A` and
 `190^B`), BPSEQ positions refer to the full sequence of the selected chain and
-model.
+model. FR3D now writes `*_basepair.txt` with full unit identifiers. Rerun FR3D
+on structures with insertions if the workspace contains only older FR3D JSON.
 Barnaba runs on a temporary renumbered PDB and stores its residue mapping in
 the raw output. Rerun Barnaba to recover ambiguous pairs in older output;
 legacy pairs with unresolved endpoints are skipped with a warning.

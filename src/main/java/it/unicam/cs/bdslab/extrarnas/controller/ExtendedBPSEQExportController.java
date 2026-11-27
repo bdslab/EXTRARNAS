@@ -8,6 +8,9 @@ import it.unicam.cs.bdslab.extrarnas.parser.listeners.barnaba.BarnabaGrammarPars
 import it.unicam.cs.bdslab.extrarnas.parser.listeners.bpnet.BpnetGrammarLexer;
 import it.unicam.cs.bdslab.extrarnas.parser.listeners.bpnet.BpnetGrammarParser;
 import it.unicam.cs.bdslab.extrarnas.parser.listeners.bpnet.BpnetParserCustomListener;
+import it.unicam.cs.bdslab.extrarnas.parser.listeners.fred.Fr3dTextGrammarLexer;
+import it.unicam.cs.bdslab.extrarnas.parser.listeners.fred.Fr3dTextGrammarParser;
+import it.unicam.cs.bdslab.extrarnas.parser.listeners.fred.Fr3dTextListener;
 import it.unicam.cs.bdslab.extrarnas.parser.listeners.fred.JSONFr3dListener;
 import it.unicam.cs.bdslab.extrarnas.parser.listeners.mcannotate.McAnnotateCustomListener;
 import it.unicam.cs.bdslab.extrarnas.parser.listeners.mcannotate.McAnnotateGrammarLexer;
@@ -23,8 +26,11 @@ import it.unicam.cs.bdslab.extrarnas.parser.models.ExtendedRNASecondaryStructure
 import it.unicam.cs.bdslab.extrarnas.parser.models.Pair;
 import it.unicam.cs.bdslab.extrarnas.parser.output.RNASecondaryStructurePrinter;
 import it.unicam.cs.bdslab.extrarnas.view.utils.TOOL;
+import org.antlr.v4.runtime.BaseErrorListener;
 import org.antlr.v4.runtime.CharStreams;
 import org.antlr.v4.runtime.CommonTokenStream;
+import org.antlr.v4.runtime.RecognitionException;
+import org.antlr.v4.runtime.Recognizer;
 import org.antlr.v4.runtime.tree.ParseTreeWalker;
 
 import java.io.IOException;
@@ -68,13 +74,10 @@ public class ExtendedBPSEQExportController {
         int exported = 0;
         for (ExportItem item : structures) {
             logger.info("Exporting structure " + item.baseName() + item.suffix() + " for tool " + tool.getName());
-            if (tool != TOOL.X3DNA) {
+            if (tool != TOOL.FR3D && tool != TOOL.X3DNA) {
                 var fullSequence = loadFullChainSequence(sharedDirectory, item.baseName());
                 if (tool == TOOL.RNAPOLIS_ANNOTATOR || tool == TOOL.RNAVIEW) {
                     item.structure().remapPositions(fullSequence::originalIndexForCompactedIndex);
-                }
-                if (tool == TOOL.FR3D) {
-                    item.structure().remapPositions(fullSequence::remapSeqId);
                 }
                 if (tool == TOOL.BARNABA) {
                     remapBarnaba(item, fullSequence);
@@ -232,14 +235,54 @@ public class ExtendedBPSEQExportController {
 
     private List<ExportItem> parseFR3D(Path folder) throws IOException {
         List<ExportItem> result = new ArrayList<>();
+        Set<String> parsed = new HashSet<>();
+        for (Path file : listFiles(folder, "_basepair.txt")) {
+            String name = stripSuffixes(file.getFileName().toString(), "_basepair.txt");
+            var sequence = loadFullChainSequence(folder.getParent(), name);
+            result.add(new ExportItem(name, "", parseFr3dText(file, sequence)));
+            parsed.add(name);
+        }
         for (Path file : listFiles(folder, ".json")) {
+            String name = baseNameFor(TOOL.FR3D, file);
+            if (parsed.contains(name)) continue;
+            var sequence = loadFullChainSequence(folder.getParent(), name);
+            if (!sequence.insertions().isEmpty()) {
+                throw new IOException("FR3D JSON omits insertion codes for " + name + "; rerun FR3D.");
+            }
             var lexer = new JSONLexer(CharStreams.fromPath(file));
             var parser = new JSONParser(new CommonTokenStream(lexer));
             var listener = new JSONFr3dListener();
             ParseTreeWalker.DEFAULT.walk(listener, parser.json());
-            result.add(new ExportItem(baseNameFor(TOOL.FR3D, file), "", listener.getStructure()));
+            var structure = listener.getStructure();
+            structure.remapPositions(sequence::remapSeqId);
+            structure.setSequence(sequence.sequence());
+            result.add(new ExportItem(name, "", structure));
         }
         return result;
+    }
+
+    private ExtendedRNASecondaryStructure parseFr3dText(Path file, BioJavaController.FullChainSequence sequence)
+            throws IOException {
+        var errors = new BaseErrorListener() {
+            @Override
+            public void syntaxError(Recognizer<?, ?> recognizer, Object offendingSymbol, int line,
+                                    int column, String message, RecognitionException e) {
+                throw new IllegalArgumentException("line " + line + ", column " + (column + 1) + ": " + message, e);
+            }
+        };
+        var lexer = new Fr3dTextGrammarLexer(CharStreams.fromPath(file));
+        lexer.removeErrorListeners();
+        lexer.addErrorListener(errors);
+        var parser = new Fr3dTextGrammarParser(new CommonTokenStream(lexer));
+        parser.removeErrorListeners();
+        parser.addErrorListener(errors);
+        var listener = new Fr3dTextListener(sequence.sequence(), sequence::remapResidue);
+        try {
+            ParseTreeWalker.DEFAULT.walk(listener, parser.fr3dFile());
+        } catch (IllegalArgumentException e) {
+            throw new IOException("Cannot parse FR3D output " + file + ": " + e.getMessage(), e);
+        }
+        return listener.getStructure();
     }
 
     private List<ExportItem> parseX3DNA(Path folder) throws IOException {
