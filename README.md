@@ -49,6 +49,10 @@ When running the application, you will be guided through a configuration process
 
 The CSV file itself does not need to be inside the shared workspace because it is read by the EXTRARNAS host application. Any local PDB files referenced by their IDs must still be placed in the shared workspace so that Docker-based tools can access them. Deleting a structure from the table also removes its generated PDB and mmCIF files from `preprocessed`.
 
+When author chain IDs in the source differ only by ASCII letter case, EXTRARNAS adds a qualifier after the PDB ID. For example, `5LZA-upper_A` and `5LZA-lower_a` can coexist on Windows. The author chain follows the underscore. For mixed-case chains, the qualifier lists the one-based positions of lowercase letters, as in `5LZA-lower-2_AbC`. The same qualifier is used in annotator outputs and BPSEQ files. Keep the original chain ID in the CSV.
+
+To recover from an earlier overwrite, re-import both chains from the original structure and rerun the annotators. The app prefers the new files once their preprocessed PDB and mmCIF are available. Earlier files remain on disk.
+
 3. **Tool Selection:** Choose which extraction tool you want to run.
 
 4. **Structure Analysis Level:**

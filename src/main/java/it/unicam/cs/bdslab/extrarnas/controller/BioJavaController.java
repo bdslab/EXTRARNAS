@@ -40,50 +40,64 @@ public class BioJavaController {
     }
 
     public List<Structure> filterById(Path path, String chainId) throws IOException {
+        return filterChains(path, chainId).stream().map(FilteredChain::structure).toList();
+    }
+
+    public List<Structure> filterByStar(Path path) throws IOException {
+        return filterById(path, "*");
+    }
+
+    List<FilteredChain> filterChains(Path path, String chainId) throws IOException {
         Structure structure;
         try (InputStream inputStream = Files.newInputStream(path)) {
             structure = reader.getStructure(inputStream);
         }
         var filter = getFilter(chainId);
-        var structures = new ArrayList<Structure>();
-        for (Chain chain : structure.getChains()) {
+        var chains = structure.getChains();
+        var conflicts = PreprocessedStructureName.caseConflicts(
+                chains.stream().map(Chain::getName).filter(Objects::nonNull).toList());
+        var structures = new ArrayList<FilteredChain>();
+        for (Chain chain : chains) {
             if (filter.test(chain)) {
                 StructureImpl singleChainStructure = new StructureImpl();
                 singleChainStructure.addChain(chain);
-                structures.add(singleChainStructure);
+                structures.add(new FilteredChain(singleChainStructure, conflicts.contains(chain.getName())));
             }
         }
         return structures;
     }
 
-    public List<Structure> filterByStar(Path path) throws IOException {
-        Structure structure;
-        try (InputStream inputStream = Files.newInputStream(path)) {
-            structure = reader.getStructure(inputStream);
-        }
-        var filter = getFilter("*");
-
-        var structures = new ArrayList<Structure>();
-        for (Chain chain : structure.getChains()) {
-            if (filter.test(chain)) {
-                StructureImpl singleChainStructure = new StructureImpl();
-                singleChainStructure.addChain(chain);
-                structures.add(singleChainStructure);
-            }
-        }
-        return structures;
+    record FilteredChain(Structure structure, boolean caseConflict) {
     }
 
     public void save(Structure structure, Path dst) throws IOException {
+        Path pdbPath = dst.resolveSibling(dst.getFileName() + ".pdb");
+        Path cifPath = dst.resolveSibling(dst.getFileName() + ".cif");
+        checkFilenameCase(pdbPath);
+        checkFilenameCase(cifPath);
         String pdbContent = structure.toPDB();
         String cifContent = structure.toMMCIF().replace(",", ".");
-        try (FileWriter writer = new FileWriter(dst.resolveSibling(dst.getFileName()+".pdb").toFile())) {
+        try (FileWriter writer = new FileWriter(pdbPath.toFile())) {
             writer.write(pdbContent);
         }
-        try (FileWriter writer = new FileWriter(dst.resolveSibling(dst.getFileName()+".cif").toFile())) {
+        try (FileWriter writer = new FileWriter(cifPath.toFile())) {
             writer.write(cifContent);
         }
 
+    }
+
+    private void checkFilenameCase(Path path) throws IOException {
+        if (!Files.exists(path)) return;
+        String expected = path.getFileName().toString();
+        int chainStart = expected.indexOf('_');
+        try (var files = Files.list(path.toAbsolutePath().getParent())) {
+            if (files.map(file -> file.getFileName().toString()).anyMatch(actual -> actual.equals(expected)
+                    || (chainStart > 0 && actual.equalsIgnoreCase(expected)
+                            && actual.substring(chainStart).equals(expected.substring(chainStart))))) {
+                return;
+            }
+        }
+        throw new IOException("Cannot save " + path + ": a file with different letter case already exists.");
     }
 
     public Path downloadPDB(String pdbId, String outputFolderPath) throws StructureException, IOException {

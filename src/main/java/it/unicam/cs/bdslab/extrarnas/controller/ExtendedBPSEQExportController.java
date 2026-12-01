@@ -85,15 +85,16 @@ public class ExtendedBPSEQExportController {
                 item.structure().setSequence(fullSequence.sequence());
             }
 
+            String outputName = sanitize(item.baseName()) + item.suffix() + "_" + tool.getName();
             if (secondaryStrcutureFormat != null) {
                 String content = printer.printCanonicalBPSEQ(item.structure());
-                String fileName = sanitize(item.baseName()) + item.suffix() + "_" + tool.getName() + ".bpseq.txt";
+                String fileName = outputName + ".bpseq.txt";
                 Path outputFile = outputDir.resolve(fileName);
                 Files.writeString(outputFile, content, StandardCharsets.UTF_8);
             }
             if (extendendStructureFormat != null) {
                 String content = printer.printExtendedBPSEQ(item.structure());
-                String fileName = sanitize(item.baseName()) + item.suffix() + "_" + tool.getName() + ".bpseqe.txt";
+                String fileName = outputName + ".bpseqe.txt";
                 Path outputFile = outputDir.resolve(fileName);
                 Files.writeString(outputFile, content, StandardCharsets.UTF_8);
             }
@@ -105,12 +106,9 @@ public class ExtendedBPSEQExportController {
 
     private BioJavaController.FullChainSequence loadFullChainSequence(
             Path sharedDirectory, String baseName) throws IOException {
-        int separator = baseName.indexOf('_');
-        if (separator < 1 || separator == baseName.length() - 1) {
-            throw new IOException("Cannot determine chain from tool output name: " + baseName);
-        }
-        String pdbId = baseName.substring(0, separator);
-        String chainId = baseName.substring(separator + 1);
+        var name = PreprocessedStructureName.parse(baseName).orElseThrow(() ->
+                new IOException("Cannot determine chain from tool output name: " + baseName));
+        String pdbId = name.pdbId();
         Path cifPath = sharedDirectory.resolve(pdbId + ".cif");
         // If the Cif file does not exist and there is no PDB file, we have an error.
         // If the Cif file does not exist but there is a PDB file, we have a manual PDB
@@ -123,7 +121,7 @@ public class ExtendedBPSEQExportController {
                 cifPath = sharedDirectory.resolve(pdbId + ".pdb");
             }
         }
-        return BioJavaController.getInstance().readFullChainSequence(cifPath, chainId);
+        return BioJavaController.getInstance().readFullChainSequence(cifPath, name.chain());
     }
 
     public List<ExportItem> loadStructures(TOOL tool, Path sharedDirectory) throws IOException {
@@ -141,7 +139,7 @@ public class ExtendedBPSEQExportController {
 
     private List<ExportItem> parseRNAView(Path folder) throws IOException {
         List<ExportItem> result = new ArrayList<>();
-        for (Path file : listFiles(folder, "pdb.out")) {
+        for (Path file : listFiles(TOOL.RNAVIEW, folder, "pdb.out")) {
             var lexer = new RNAviewGrammarLexer(CharStreams.fromPath(file));
             var parser = new RNAviewGrammarParser(new CommonTokenStream(lexer));
             var listener = new RNAviewCustomListener();
@@ -153,7 +151,7 @@ public class ExtendedBPSEQExportController {
 
     private List<ExportItem> parseRNApolis(Path folder) throws IOException {
         List<ExportItem> result = new ArrayList<>();
-        for (Path file : listFiles(folder, ".3db")) {
+        for (Path file : listFiles(TOOL.RNAPOLIS_ANNOTATOR, folder, ".3db")) {
             var lexer = new RNApolisGrammarLexer(CharStreams.fromPath(file));
             var parser = new RNApolisGrammarParser(new CommonTokenStream(lexer));
             var listener = new RNApolisCustomListener();
@@ -203,7 +201,7 @@ public class ExtendedBPSEQExportController {
     private List<ExportItem> parseBarnaba(Path folder) throws IOException {
         String compactSuffix = ".compact.pdb.ANNOTATE.pairing.out";
         Map<String, Path> filesByBaseName = new TreeMap<>();
-        for (Path file : listFiles(folder, ".ANNOTATE.pairing.out")) {
+        for (Path file : listFiles(TOOL.BARNABA, folder, ".ANNOTATE.pairing.out")) {
             String baseName = baseNameFor(TOOL.BARNABA, file);
             if (file.getFileName().toString().endsWith(compactSuffix)) {
                 filesByBaseName.put(baseName, file);
@@ -226,7 +224,7 @@ public class ExtendedBPSEQExportController {
 
     private List<ExportItem> parseBPNET(Path folder) throws IOException {
         List<ExportItem> result = new ArrayList<>();
-        for (Path file : listFiles(folder, ".out")) {
+        for (Path file : listFiles(TOOL.BPNET, folder, ".out")) {
             var lexer = new BpnetGrammarLexer(CharStreams.fromPath(file));
             var parser = new BpnetGrammarParser(new CommonTokenStream(lexer));
             var listener = new BpnetParserCustomListener();
@@ -239,13 +237,13 @@ public class ExtendedBPSEQExportController {
     private List<ExportItem> parseFR3D(Path folder) throws IOException {
         List<ExportItem> result = new ArrayList<>();
         Set<String> parsed = new HashSet<>();
-        for (Path file : listFiles(folder, "_basepair.txt")) {
+        for (Path file : listFiles(TOOL.FR3D, folder, "_basepair.txt")) {
             String name = stripSuffixes(file.getFileName().toString(), "_basepair.txt");
             var sequence = loadFullChainSequence(folder.getParent(), name);
             result.add(new ExportItem(name, "", parseFr3dText(file, sequence)));
             parsed.add(name);
         }
-        for (Path file : listFiles(folder, ".json")) {
+        for (Path file : listFiles(TOOL.FR3D, folder, ".json")) {
             String name = baseNameFor(TOOL.FR3D, file);
             if (parsed.contains(name)) continue;
             var sequence = loadFullChainSequence(folder.getParent(), name);
@@ -290,7 +288,7 @@ public class ExtendedBPSEQExportController {
 
     private List<ExportItem> parseX3DNA(Path folder) throws IOException {
         List<ExportItem> result = new ArrayList<>();
-        for (Path file : listFiles(folder, ".json")) {
+        for (Path file : listFiles(TOOL.X3DNA, folder, ".json")) {
             var lexer = new JSONLexer(CharStreams.fromPath(file));
             var parser = new JSONParser(new CommonTokenStream(lexer));
             String name = baseNameFor(TOOL.X3DNA, file);
@@ -309,7 +307,7 @@ public class ExtendedBPSEQExportController {
 
     private List<ExportItem> parseMCAnnotate(Path folder) throws IOException {
         List<ExportItem> result = new ArrayList<>();
-        for (Path file : listFiles(folder, ".txt")) {
+        for (Path file : listFiles(TOOL.MC_ANNOTATE, folder, ".txt")) {
             var lexer = new McAnnotateGrammarLexer(CharStreams.fromPath(file));
             var parser = new McAnnotateGrammarParser(new CommonTokenStream(lexer));
             var listener = new McAnnotateCustomListener();
@@ -319,7 +317,7 @@ public class ExtendedBPSEQExportController {
         return result;
     }
 
-    private List<Path> listFiles(Path folder, String suffix) throws IOException {
+    private List<Path> listFiles(TOOL tool, Path folder, String suffix) throws IOException {
         if (!Files.exists(folder) || !Files.isDirectory(folder)) {
             return List.of();
         }
@@ -328,6 +326,7 @@ public class ExtendedBPSEQExportController {
             return stream
                     .filter(Files::isRegularFile)
                     .filter(p -> p.getFileName().toString().endsWith(suffix))
+                    .filter(p -> !hasReplacement(folder.resolveSibling("preprocessed"), baseNameFor(tool, p)))
                     .sorted(Comparator.comparing(p -> p.getFileName().toString()))
                     .toList();
         }
@@ -346,11 +345,11 @@ public class ExtendedBPSEQExportController {
                 int split = bpnetName.indexOf('.');
                 yield split > 0 ? bpnetName.substring(0, split) : bpnetName;
             }
-            case FR3D -> stripSuffixes(name, "_basepair.json", ".json");
+            case FR3D -> stripSuffixes(name, "_basepair.txt", "_basepair.json", ".json");
             case X3DNA -> stripSuffixes(name, "_dssr.json", ".json");
             case MC_ANNOTATE -> stripSuffixes(name, ".txt");
         };
-        if (tool == TOOL.FR3D) {
+        if (tool == TOOL.FR3D && name.endsWith(".json")) {
             // FR3D appends the chain inside the CIF to the input basename.
             int last = cleaned.lastIndexOf('_');
             if (last > cleaned.indexOf('_')) {
@@ -376,13 +375,24 @@ public class ExtendedBPSEQExportController {
         return result;
     }
 
+    private boolean hasReplacement(Path inputs, String baseName) {
+        return PreprocessedStructureName.parse(baseName)
+                .filter(name -> name.baseName().equals(baseName))
+                .map(PreprocessedStructureName::disambiguatedBaseName)
+                .filter(name -> Files.isRegularFile(inputs.resolve(name + ".pdb"))
+                        && Files.isRegularFile(inputs.resolve(name + ".cif")))
+                .isPresent();
+    }
+
     private String sanitize(String value) {
         String normalized = Objects.requireNonNullElse(value, "unknown").trim();
         if (normalized.isEmpty()) return "unknown";
+        if (PreprocessedStructureName.parse(normalized).isPresent()) {
+            normalized = normalized.substring(0, 4).toUpperCase(Locale.ROOT) + normalized.substring(4);
+        }
         return normalized
                 .replaceAll("\\s+", "_")
-                .replaceAll("[^a-zA-Z0-9._-]", "_")
-                .toUpperCase(Locale.ROOT);
+                .replaceAll("[^a-zA-Z0-9._-]", "_");
     }
 
     public record ExportItem(String baseName, String suffix, ExtendedRNASecondaryStructure structure,
