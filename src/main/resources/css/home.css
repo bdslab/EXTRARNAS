@@ -19,6 +19,11 @@
     -fx-padding: 1px 4px;
 }
 
+.section-title {
+    -fx-font-size: 12pt;
+    -fx-font-weight: bold;
+}
+
 .menu {
     -fx-base: #1b3b5d;
 }

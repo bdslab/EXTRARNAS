@@ -24,7 +24,6 @@ import javafx.scene.control.Label;
 import javafx.scene.control.cell.CheckBoxListCell;
 import javafx.scene.image.Image;
 import javafx.scene.image.ImageView;
-import javafx.scene.layout.BorderPane;
 import javafx.scene.layout.VBox;
 import javafx.scene.web.WebEngine;
 import javafx.scene.web.WebView;
@@ -32,12 +31,14 @@ import javafx.stage.FileChooser;
 import javafx.stage.Modality;
 import javafx.stage.Stage;
 
-import java.awt.*;
+import java.awt.Desktop;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.*;
@@ -81,19 +82,19 @@ public class HomeController {
     private TableColumn<StructureInfo, String> errorColumn;
 
     @FXML
-    public BorderPane paneTranslationCleaning;
-
-    @FXML
-    public BorderPane abstractionsPane;
-
-    @FXML
     public ListView<TOOL> toolListView;
 
     @FXML
     private Button btn_run;
+    @FXML
+    private Label runStatus;
 
     @FXML
     private Button btn_addCsv;
+    @FXML
+    private TextField csvPathField;
+    @FXML
+    private Button btn_importCsv;
 
     @FXML
     private Label label_folder;
@@ -156,6 +157,14 @@ public class HomeController {
 
         statusColumn.setCellValueFactory(x -> new ReadOnlyStringWrapper(x.getValue().getStatus().translate()));
         errorColumn.setCellValueFactory(x -> new ReadOnlyStringWrapper(x.getValue().getError()));
+        errorColumn.setCellFactory(column -> new TableCell<>() {
+            @Override
+            protected void updateItem(String message, boolean empty) {
+                super.updateItem(message, empty);
+                setText(empty ? null : message);
+                setTooltip(empty || message == null || message.isBlank() ? null : new Tooltip(message));
+            }
+        });
 
         loadExistingPreprocessedStructures();
 
@@ -189,7 +198,7 @@ public class HomeController {
                             && rowIndex < getTableView().getItems().size()
                             && (getTableView().getItems().get(rowIndex).getStatus() == StructureStatus.PROCESSING
                             || getTableView().getItems().get(rowIndex).getStatus() == StructureStatus.QUEUED);
-                    btn.setDisable(processing);
+                    btn.setDisable(preprocessingActive || processing);
                     setGraphic(btn);
                 }
             }
@@ -300,6 +309,9 @@ public class HomeController {
         preprocessingPanel.setManaged(active);
         preprocessingPanel.setVisible(active);
         btn_addCsv.setDisable(active);
+        csvPathField.setDisable(active);
+        btn_importCsv.setDisable(active);
+        filesTable.refresh();
         updateRunButtonState();
     }
 
@@ -395,7 +407,7 @@ public class HomeController {
     }
 
     private void deleteStructure(StructureInfo structure) {
-        if (structure.getStatus() == StructureStatus.PROCESSING
+        if (preprocessingActive || structure.getStatus() == StructureStatus.PROCESSING
                 || structure.getStatus() == StructureStatus.QUEUED) {
             showAlert(Alert.AlertType.WARNING, "Structure is processing", "",
                     "Wait for preprocessing to finish before deleting this structure.");
@@ -457,10 +469,24 @@ public class HomeController {
         boolean toolSelected = toolListView.getItems().stream()
                 .anyMatch(tool -> getToolSelectionProperty(tool).get());
         btn_run.setDisable(preprocessingActive || !extractionSelected || !toolSelected);
+        if (preprocessingActive) {
+            runStatus.setText("Wait for CSV preprocessing to finish.");
+        } else if (!extractionSelected && !toolSelected) {
+            runStatus.setText("Select at least one tool and one extraction option.");
+        } else if (!toolSelected) {
+            runStatus.setText("Select at least one tool.");
+        } else if (!extractionSelected) {
+            runStatus.setText("Select at least one extraction option.");
+        } else {
+            runStatus.setText("");
+        }
     }
 
     @FXML
     public void handleAddMoleculesList() {
+        if (preprocessingActive) {
+            return;
+        }
         logger.info("ADD CSV MOLECULES LIST button clicked");
 
         if (ioController.getSharedDirectory() == null) {
@@ -482,10 +508,26 @@ public class HomeController {
             logger.info("No CSV selected");
             return;
         }
+        csvPathField.setText(selectedCsv.getAbsolutePath());
+        handleImportCsvPath();
+    }
 
+    @FXML
+    private void handleImportCsvPath() {
+        if (preprocessingActive) {
+            return;
+        }
+        Path sharedDirectory = ioController.getSharedDirectory();
+        if (sharedDirectory == null) {
+            showAlert(Alert.AlertType.WARNING, "No Folder Selected", "", "Complete setup first to initialize Docker containers.");
+            return;
+        }
         try {
-            Path csvPath = selectedCsv.toPath();
-            Path sharedDirectory = ioController.getSharedDirectory();
+            Path csvPath = Path.of(csvPathField.getText().strip()).toAbsolutePath().normalize();
+            if (!Files.isRegularFile(csvPath)) {
+                showAlert(Alert.AlertType.ERROR, "Invalid CSV file", "", "Enter the path to an existing CSV file.");
+                return;
+            }
             List<StructureInfo> requestedStructures = ioController.loadMoleculesFromCsv(csvPath);
             if (requestedStructures.isEmpty()) {
                 showAlert(Alert.AlertType.WARNING, "Empty CSV", "",
@@ -555,7 +597,7 @@ public class HomeController {
             });
 
             new Thread(preprocessTask, "csv-preprocess").start();
-        } catch (Exception e) {
+        } catch (IOException | InvalidPathException e) {
             showAlert(Alert.AlertType.ERROR, "CSV load error", "", e.getMessage());
         }
 
@@ -618,6 +660,7 @@ public class HomeController {
     private void executeCommand(Set<TOOL> selectedTools) {
 
         Alert loadingAlert = new Alert(Alert.AlertType.INFORMATION);
+        loadingAlert.initOwner(getPrimaryStage());
         loadingAlert.setTitle("Processing");
         loadingAlert.setHeaderText(null);
 
@@ -702,7 +745,6 @@ public class HomeController {
 
         task.setOnFailed(e -> {
             loadingAlert.setResult(ButtonType.OK);
-            loadingAlert.close();
             loadingAlert.close();
             javafx.application.Platform.runLater(() ->
                 showAlert(Alert.AlertType.ERROR, "Process Error", "",
