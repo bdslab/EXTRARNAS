@@ -21,7 +21,7 @@ class InsertionCodeExportTest {
                 """);
         var raw = Files.createDirectory(workspace.resolve("x3dna-output"));
         Files.writeString(raw.resolve("4PLX_B_1_dssr.json"), """
-                {"pairs":[{"nt1":"B.GTP1","nt2":"B.C55","LW":"cWW"}]}
+                {"pairs":[{"nt1":"B.GTP/1","nt2":"B.C55","LW":"cWW"}]}
                 """);
         ExtendedBPSEQExportController.getInstance().exportForTool(TOOL.X3DNA, workspace, BPSEQ, null);
         assertEquals(List.of("1 G 2", "2 C 1"),

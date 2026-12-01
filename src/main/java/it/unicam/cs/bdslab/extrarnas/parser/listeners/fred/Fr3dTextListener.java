@@ -1,19 +1,13 @@
 package it.unicam.cs.bdslab.extrarnas.parser.listeners.fred;
 
+import it.unicam.cs.bdslab.extrarnas.parser.models.AuthorPair;
 import it.unicam.cs.bdslab.extrarnas.parser.models.BondType;
-import it.unicam.cs.bdslab.extrarnas.parser.models.ExtendedRNASecondaryStructure;
-import it.unicam.cs.bdslab.extrarnas.parser.models.Pair;
 
-import java.util.function.ToIntBiFunction;
+import java.util.ArrayList;
+import java.util.List;
 
 public final class Fr3dTextListener extends Fr3dTextGrammarBaseListener {
-    private final ExtendedRNASecondaryStructure.Builder structure;
-    private final ToIntBiFunction<Integer, String> residueMapping;
-
-    public Fr3dTextListener(String sequence, ToIntBiFunction<Integer, String> residueMapping) {
-        this.structure = new ExtendedRNASecondaryStructure.Builder().setSequence(sequence);
-        this.residueMapping = residueMapping;
-    }
+    private final List<AuthorPair> pairs = new ArrayList<>();
 
     @Override
     public void exitInteraction(Fr3dTextGrammarParser.InteractionContext ctx) {
@@ -22,26 +16,22 @@ public final class Fr3dTextListener extends Fr3dTextGrammarBaseListener {
         if (interaction.contains("n") || interaction.contains("cWB") || interaction.contains("cBW")) {
             return;
         }
-        int first = remap(ctx.left);
-        int second = remap(ctx.right);
-        // FR3D writes both directions of each interaction.
-        if (first < second) {
-            var type = BondType.fromString(interaction.replace("a", "").replace("b", ""));
-            structure.addPair(new Pair(first, second, ctx.left.base.getText(), ctx.right.base.getText(), type));
-        }
+        var type = BondType.fromString(interaction.replace("a", "").replace("b", ""));
+        pairs.add(new AuthorPair(readResidue(ctx.left), readResidue(ctx.right), type));
     }
 
-    public ExtendedRNASecondaryStructure getStructure() {
-        return structure.build();
+    public List<AuthorPair> getPairs() {
+        return List.copyOf(pairs);
     }
 
-    private int remap(Fr3dTextGrammarParser.UnitContext unit) {
+    private AuthorPair.Residue readResidue(Fr3dTextGrammarParser.UnitContext unit) {
         String insertion = unit.insertion == null ? "" : unit.insertion.getText();
+        String location = "line " + unit.getStart().getLine() + ", unit " + unit.getText();
         try {
-            return residueMapping.applyAsInt(Integer.parseInt(unit.number.getText()), insertion);
-        } catch (IllegalArgumentException e) {
-            throw new IllegalArgumentException("line " + unit.getStart().getLine()
-                    + ", unit " + unit.getText() + ": " + e.getMessage(), e);
+            return new AuthorPair.Residue(Integer.parseInt(unit.number.getText()),
+                    insertion, unit.base.getText(), location);
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException(location + ": " + e.getMessage(), e);
         }
     }
 }

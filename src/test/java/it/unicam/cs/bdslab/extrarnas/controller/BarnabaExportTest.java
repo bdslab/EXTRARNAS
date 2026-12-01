@@ -32,6 +32,10 @@ class BarnabaExportTest {
                 """);
 
         var controller = ExtendedBPSEQExportController.getInstance();
+        var prepared = controller.loadStructures(TOOL.BARNABA, workspace).getFirst().structure();
+        assertEquals("AUCG", prepared.getSequence());
+        assertEquals(1, prepared.getPairs().size());
+        assertEquals(3, prepared.getPairs().getFirst().getPos2());
         Path result = workspace.resolve("output/TEST_A_1_BARNABA.bpseq.txt");
         assertEquals(1, controller.exportForTool(TOOL.BARNABA, workspace, BPSEQ, null));
         assertEquals(List.of("1 A 4", "2 U 0", "3 C 0", "4 G 1"), Files.readAllLines(result));

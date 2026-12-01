@@ -2,264 +2,68 @@ package it.unicam.cs.bdslab.extrarnas.parser.listeners.x3dna;
 
 import it.unicam.cs.bdslab.extrarnas.parser.listeners.JSON.JSONBaseListener;
 import it.unicam.cs.bdslab.extrarnas.parser.listeners.JSON.JSONParser;
+import it.unicam.cs.bdslab.extrarnas.parser.models.AuthorPair;
 import it.unicam.cs.bdslab.extrarnas.parser.models.BondType;
-import it.unicam.cs.bdslab.extrarnas.parser.models.ExtendedRNASecondaryStructure;
-import it.unicam.cs.bdslab.extrarnas.parser.models.Pair;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
-import java.util.*;
-import java.util.regex.Matcher;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.regex.Pattern;
 
-/**
- * Custom ANTLR listener for parsing x3dna JSON output files.
- *
- * <p>This listener processes JSON grammar parse events (from x3dna output)
- * to build an {@link ExtendedRNASecondaryStructure} object. It handles:
- * <ul>
- *   <li>Extracting base‑pair information from the "pairs" array</li>
- *   <li>Parsing nucleotide identifiers (e.g., "A1" → nucleotide 'A', position 1)</li>
- *   <li>Converting x3dna bond type annotations (e.g., "cWW", "tSH") into internal {@link BondType}</li>
- * </ul>
- *
- * @author Francesco Palozzi
- * @see ExtendedRNASecondaryStructure
- * @see BondType
- */
+/** Parses the DSSR pairs array, retaining the author residue identifiers. */
 public class JSONX3dnaListener extends JSONBaseListener {
-
-    private static final Logger logger = LoggerFactory.getLogger(JSONX3dnaListener.class);
-
     private static final Pattern RESIDUE = Pattern.compile(
-            "^(?:([A-Za-z0-9]+)/|([A-Za-z]+)|([A-Za-z0-9]{3}))(-?[0-9]+)(?:\\^([^\\s]))?$");
-    private final java.util.function.ToIntBiFunction<Integer, String> resolve;
+            "^(?:[A-Za-z0-9]+/|[A-Za-z]+|[A-Za-z0-9]{3})(-?[0-9]+)(?:\\^([^\\s]))?$");
+    private final List<AuthorPair> pairs = new ArrayList<>();
 
-    public JSONX3dnaListener(java.util.function.ToIntBiFunction<Integer, String> resolve) {
-        this.resolve = resolve;
-    }
-
-    /** Builder for the final RNA secondary structure. */
-    private ExtendedRNASecondaryStructure.Builder structureBuilder;
-
-    /** Builder for the current base pair being processed. */
-    private Pair.Builder pairBuilder;
-
-    /** The final built structure. */
-    private ExtendedRNASecondaryStructure structure;
-
-    /** The sequence string builder */
-    private final StringBuilder sequence = new StringBuilder();
-
-    /** Stack tracking JSON object member names (keys) to maintain context. */
-    private final Stack<String> positionStack = new Stack<>();
-
-
-    /** Flag indicating whether we are inside the "pairs" array. */
-    private boolean inPairs = false;
-
-    /** Flag indicating whether we are inside the "nts" array */
-    private boolean inNts = false;
-
-    /**
-     * Returns the parsed RNA secondary structure.
-     *
-     * @return the built {@link ExtendedRNASecondaryStructure}
-     */
-    public ExtendedRNASecondaryStructure getStructure() {
-        return structure;
-    }
-
-    /**
-     * Called when entering the root {@code json} rule.
-     * Initialises the structure builder.
-     *
-     * @param ctx the parse tree context
-     */
-    @Override
-    public void enterJson(JSONParser.JsonContext ctx) {
-        this.structureBuilder = new ExtendedRNASecondaryStructure.Builder();
-    }
-
-    /**
-     * Called when exiting the root {@code json} rule.
-     * Builds the final structure.
-     *
-     * @param ctx the parse tree context
-     */
     @Override
     public void exitJson(JSONParser.JsonContext ctx) {
-        structureBuilder.setSequence(sequence.toString());
-        this.structure = structureBuilder.build();
-    }
-
-    /**
-     * Called when entering an {@code object} rule.
-     * If inside the "pairs" array, creates a new {@link Pair.Builder}.
-     *
-     * @param ctx the parse tree context
-     */
-    @Override
-    public void enterObject(JSONParser.ObjectContext ctx) {
-        if (inPairs) {
-            pairBuilder = new Pair.Builder();
-        }
-    }
-
-    /**
-     * Called when exiting an {@code object} rule.
-     * If inside the "pairs" array, adds the completed pair to the structure builder.
-     *
-     * @param ctx the parse tree context
-     */
-    @Override
-    public void exitObject(JSONParser.ObjectContext ctx) {
-        if (inPairs) {
-            structureBuilder.addPair(pairBuilder.build());
-        }
-    }
-
-    /**
-     * Called when entering a {@code member} rule (a key‑value pair in a JSON object).
-     * Processes member names:
-     * <ul>
-     *   <li>If the member name is "pairs", sets the {@code inPairs} flag to true</li>
-     *   <li>Otherwise, if inside "pairs", calls {@link #buildPair(String, JSONParser.MemberContext)}</li>
-     * </ul>
-     *
-     * @param ctx the parse tree context
-     */
-    @Override
-    public void enterMember(JSONParser.MemberContext ctx) {
-        String val = ctx.STRING().getText().replaceAll("\"", "");
-        buildPair(val, ctx);
-        // buildSequence(val, ctx);
-        positionStack.push(val);
-        if (positionStack.size() == 1) {
-            switch (positionStack.peek()) {
-                case "pairs":
-                    inPairs = true;
-                    break;
-                case "nts":
-                    inNts = true;
-                    logger.warn("Sequence information ('nts' array) is present in JSON but ignored by this parser.");
-                    break;
+        var root = ctx.value().object();
+        if (root == null) return;
+        for (var member : root.member()) {
+            if (member.STRING().getText().equals("\"pairs\"") && member.value().array() != null) {
+                for (var value : member.value().array().value()) {
+                    pairs.add(readPair(value.object()));
+                }
             }
         }
     }
 
-    /**
-     * Builds the current {@link Pair} by setting fields based on the member name.
-     * Called only when {@code inPairs} is true.
-     * <p>
-     * Recognised member names:
-     * <ul>
-     *   <li>"nt1" – sets first residue: extracts position and nucleotide from string like "A1"</li>
-     *   <li>"nt2" – sets second residue: extracts position and nucleotide from string like "C23"</li>
-     *   <li>"LW" – sets the bond type (e.g., "cWW", "tSH")</li>
-     * </ul>
-     * The format for nt1/nt2 values is a single nucleotide letter followed by the position number
-     * (e.g., "A1", "G42").
-     *
-     * @param val the member name (key)
-     * @param ctx the member context containing the value
-     */
-    private void buildPair(String val, JSONParser.MemberContext ctx) {
-        if (inPairs) {
-            String item;
-            switch (val) {
-                case "nt1":
-                    item = getItem(ctx);
-                    String residue1 = extractResidueIdentifier(item);
-                    if (residue1 != null) {
-                        buildPair(residue1, true);
-                    }
-                    break;
-                case "nt2":
-                    item = getItem(ctx);
-                    String residue2 = extractResidueIdentifier(item);
-                    if (residue2 != null) {
-                        buildPair(residue2, false);
-                    }
-                    break;
-                case "LW":
-                    item = getItem(ctx);
-                    pairBuilder.setType(BondType.fromString(item));
-                    break;
+    public List<AuthorPair> getPairs() {
+        return List.copyOf(pairs);
+    }
+
+    private AuthorPair readPair(JSONParser.ObjectContext pair) {
+        if (pair == null) throw new IllegalArgumentException("Invalid DSSR pair");
+        AuthorPair.Residue first = null;
+        AuthorPair.Residue second = null;
+        BondType type = BondType.UNKNOWN;
+        for (var member : pair.member()) {
+            switch (member.STRING().getText()) {
+                case "\"nt1\"" -> first = readResidue(member);
+                case "\"nt2\"" -> second = readResidue(member);
+                case "\"LW\"" -> type = BondType.fromString(stringValue(member));
             }
         }
+        if (first == null || second == null) {
+            throw new IllegalArgumentException("Missing nt1 or nt2 in DSSR pair at line " + pair.getStart().getLine());
+        }
+        return new AuthorPair(first, second, type);
     }
 
-    /**
-     * Extracts the residue identifier part from a full identifier like "A.A1".
-     * Expected format: chain.residue (e.g., "A.A1").
-     * If a dot is present, returns the part after the dot.
-     *
-     * @param fullIdentifier the raw string from the JSON
-     * @return the residue identifier (e.g., "A1") or {@code null} if format is invalid
-     */
-    private String extractResidueIdentifier(String fullIdentifier) {
-        if (fullIdentifier == null || fullIdentifier.isEmpty()) {
-            logger.warn("Empty or null residue identifier encountered.");
-            return null;
-        }
-        String[] parts = fullIdentifier.split("\\.");
-        if (parts.length < 2) {
-            logger.warn("Residue identifier '{}' does not contain a dot ('.') – assuming the whole string is the residue part.", fullIdentifier);
-            return fullIdentifier;
-        }
-        if (parts.length > 2) {
-            logger.warn("Residue identifier '{}' contains multiple dots – using part after first dot: '{}'", fullIdentifier, parts[1]);
-        }
-        return parts[1];
+    private AuthorPair.Residue readResidue(JSONParser.MemberContext member) {
+        String identifier = stringValue(member);
+        var parts = identifier.split("\\.");
+        String residue = parts.length > 1 ? parts[1] : identifier;
+        var match = RESIDUE.matcher(residue);
+        if (!match.matches()) throw new IllegalArgumentException("Invalid DSSR residue: " + identifier);
+        return new AuthorPair.Residue(Integer.parseInt(match.group(1)), match.group(2), residue.substring(0, 1),
+                "line " + member.getStart().getLine() + ", residue " + identifier);
     }
 
-    private void buildPair(String val, boolean nt1) {
-        Matcher match = RESIDUE.matcher(val);
-        if (!match.matches()) throw new IllegalArgumentException("Invalid DSSR residue: " + val);
-        String nucleotide = val.substring(0, 1);
-        int index = resolve.applyAsInt(Integer.parseInt(match.group(4)), match.group(5));
-        if (nt1) {
-            pairBuilder.setPos1(index).setNucleotide1(nucleotide);
-        } else {
-            pairBuilder.setPos2(index).setNucleotide2(nucleotide);
-        }
-    }
-
-    private void buildSequence(String val, JSONParser.MemberContext ctx) {
-        if(inNts && val.equals("nt_name")) {
-            sequence.append(getItem(ctx));
-        }
-    }
-
-    /**
-     * Extracts the string value from a member context (removing surrounding quotes).
-     *
-     * @param ctx the member context
-     * @return the unquoted string value, or an empty string if the value is not a STRING
-     */
-    private String getItem(JSONParser.MemberContext ctx) {
-        if (ctx.value().STRING() != null) {
-            return ctx.value().STRING().getText().replaceAll("\"", "");
-        } else {
-            logger.warn("Expected STRING value but found different type – returning empty string.");
-            return "";
-        }
-    }
-
-    /**
-     * Called when exiting a {@code member} rule.
-     * Pops the member name from the stack and, if the stack becomes empty,
-     * exits the "pairs" and "nts" modes.
-     *
-     * @param ctx the parse tree context
-     */
-    @Override
-    public void exitMember(JSONParser.MemberContext ctx) {
-        positionStack.pop();
-        if (positionStack.isEmpty()) {
-            inPairs = false;
-            inNts = false;
-        }
+    private String stringValue(JSONParser.MemberContext member) {
+        var token = member.value().STRING();
+        if (token == null) return "";
+        String text = token.getText();
+        return text.substring(1, text.length() - 1);
     }
 }
