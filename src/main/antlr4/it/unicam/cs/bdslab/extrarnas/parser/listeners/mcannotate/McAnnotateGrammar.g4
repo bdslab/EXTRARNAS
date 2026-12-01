@@ -50,7 +50,7 @@ adjacentLine
     ;                                         // es. C1-C2 : adjacent_5p upward
 
 nonAdjacentLine
-    : PAIR_ID COLON DIRECTION PAIRING?
+    : PAIR_ID COLON DIRECTION (PAIRING ORIENTATION*)?
     ;                                         // es. C37-C104 : inward   /   '3'24-'3'56 : inward pairing
 
 basePairLine
