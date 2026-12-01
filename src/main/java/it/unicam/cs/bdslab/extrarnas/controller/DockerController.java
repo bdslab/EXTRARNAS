@@ -483,10 +483,32 @@ public class DockerController {
         execCore(command.toArray(String[]::new));
     }
 
+    // Keep old inputs on disk and ignore them after their replacement has been imported.
+    private static final String ANNOTATION_INPUT_FILTER = """
+            declare -A superseded=()
+            for pdb in "$workspace/preprocessed"/*-upper.pdb "$workspace/preprocessed"/*-lower*.pdb; do
+                [[ -f $pdb && -f ${pdb%.pdb}.cif ]] || continue
+                stem=${pdb##*/}
+                stem=${stem%.pdb}
+                if [[ $stem =~ ^(.+_[1-9][0-9]*)-(upper|lower(-[1-9][0-9]*)*)$ ]]; then
+                    legacy_stem=${BASH_REMATCH[1]}
+                    pdb_id=${legacy_stem%%_*}
+                    superseded["${pdb_id^^}_${legacy_stem#*_}"]=1
+                fi
+            done
+            annotation_input() {
+                local stem=${1##*/}
+                stem=${stem%.*}
+                local pdb_id=${stem%%_*}
+                local key="${pdb_id^^}_${stem#*_}"
+                [[ -f $1 && -z ${superseded[$key]} ]]
+            }
+            """;
+
     public void rnaView() throws InterruptedException {
         String shellCmd = "mkdir -p \"$workspace\"/rnaview-output && "
                 + "cd /home/RNAView/bin && "
-                + "for file in \"$workspace/preprocessed\"/*.pdb; do "
+                + "for file in \"$workspace/preprocessed\"/*.pdb; do annotation_input \"$file\" || continue; "
                 + "filename=$(basename \"$file\"); "
                 + "prefix=\"${filename%.*}\"; "
                 + "./rnaview \"$file\"; "
@@ -495,19 +517,19 @@ public class DockerController {
                 + "-newer \"$file\" -exec mv {} \"$workspace\"/rnaview-output/ \\;; "
                 + "done";
 
-        runToolInInstallDirectory("rnaView", shellCmd);
+        runToolInInstallDirectory("rnaView", ANNOTATION_INPUT_FILTER + shellCmd);
     }
 
     public void rnapolisAnnotator() throws InterruptedException {
         String shellCmd =
                 "mkdir -p \"$workspace\"/rnapolis-output && " +
-                        "for file in \"$workspace/preprocessed\"/*.pdb; do " +
+                        "for file in \"$workspace/preprocessed\"/*.pdb; do annotation_input \"$file\" || continue; " +
                         "    filename=$(basename \"$file\"); " +
                         "    name=\"${filename%.*}\"; " +
                         "    annotator -e \"$file\" | sed 's/^[ \t]*//' > \"$workspace/rnapolis-output/${name}.3db\"; " +
                         "done";
 
-        runTool(shellCmd);
+        runTool(ANNOTATION_INPUT_FILTER + shellCmd);
     }
     
     public void baRNAba() throws InterruptedException {
@@ -521,6 +543,7 @@ public class DockerController {
                     cd "$scratch"
                     mkdir -p "$workspace/barnaba-output"
                     for file in "$workspace/preprocessed"/*.pdb; do
+                        annotation_input "$file" || continue
                         filename=${file##*/}
                         input=${filename%.pdb}.compact.pdb
                         : > residue-map
@@ -547,13 +570,13 @@ public class DockerController {
                 )
                 """;
 
-        runTool(shellCmd);
+        runTool(ANNOTATION_INPUT_FILTER + shellCmd);
     }
 
     public void bpnet() throws InterruptedException {
         String shellCmd = "mkdir -p \"$workspace\"/bpnet-output && "
                 + "cd /home/bpnet/bin && "
-                + "for file in \"$workspace/preprocessed\"/*.pdb; do "
+                + "for file in \"$workspace/preprocessed\"/*.pdb; do annotation_input \"$file\" || continue; "
                 + "  filename=$(basename \"$file\"); "
                 + "  prefix=\"${filename%.*}\"; "
                 + "  tmpdir=$(mktemp -d /tmp/bpnetXXXXXX); "
@@ -568,7 +591,7 @@ public class DockerController {
                 + "done";
 
 
-        runToolInInstallDirectory("bpnet", shellCmd);
+        runToolInInstallDirectory("bpnet", ANNOTATION_INPUT_FILTER + shellCmd);
     }
 
     public void fr3d() throws InterruptedException {
@@ -576,18 +599,18 @@ public class DockerController {
                 "cd /home/fr3d-python/fr3d/classifiers/ && " +
                         "mkdir -p \"$workspace/fr3d-output\" && " +
                         "for file in \"$workspace/preprocessed\"/*.cif; do " +
-                        "  [ -f \"$file\" ] || continue; " +
+                        "  annotation_input \"$file\" || continue; " +
                         "  python NA_pairwise_interactions.py -o \"$workspace/fr3d-output\" -f txt " +
                         "    --input \"$workspace/preprocessed\" \"${file##*/}\" || exit 1; " +
                         "done";
 
-        runToolInInstallDirectory("fr3d", shellCmd);
+        runToolInInstallDirectory("fr3d", ANNOTATION_INPUT_FILTER + shellCmd);
     }
 
     public void x3dnaBy(String containerName) throws InterruptedException, IOException {
         String shellCmd =
                 "set -e; cd /data; mkdir -p x3dna-output; mkdir -p x3dna-tmp; cd x3dna-tmp;" +
-                        "for file in " + preprocessingPath + "/*.pdb; do " +
+                        "for file in " + preprocessingPath + "/*.pdb; do annotation_input \"$file\" || continue; " +
                         "  filename=$(basename \"$file\"); " +
                         "  prefix=\"${filename%.*}\"; " +
                         // EXAMPLE x3dna-dssr -i=/data/1YMO.pdb --pair-only --json -o=ex.json
@@ -596,18 +619,18 @@ public class DockerController {
                         "done; " +
                 "cd ..; rm -rf x3dna-tmp";
 
-        new ProcessBuilder("docker", "exec", containerName, "bash", "-c", shellCmd)
+        new ProcessBuilder("docker", "exec", containerName, "bash", "-c", "workspace=/data; " + ANNOTATION_INPUT_FILTER + shellCmd)
                 .inheritIO().start().waitFor();
     }
 
     public void mcAnnotate() throws InterruptedException {
         String shellCmd =
                 "mkdir -p \"$workspace\"/mc-annotate-output && " +
-                        "for file in \"$workspace/preprocessed\"/*.pdb; do " +
+                        "for file in \"$workspace/preprocessed\"/*.pdb; do annotation_input \"$file\" || continue; " +
                         "filename=$(basename \"$file\"); " +
                         "/home/MC-Annotate/MC-Annotate \"$file\" > \"$workspace\"/mc-annotate-output/${filename%.*}.txt; " +
                         "done";
-        runTool(shellCmd);
+        runTool(ANNOTATION_INPUT_FILTER + shellCmd);
     }
 
     public void beem(String cifFile) throws InterruptedException {
@@ -696,7 +719,7 @@ public class DockerController {
         }
 
         for (var f : filteredFiles) {
-            save(f.structure(), preprocessedFolder, pdbID, f.model());
+            save(f.structure(), preprocessedFolder, pdbID, f.model(), f.caseConflict());
         }
         logger.info("Completed PDB filtering for " + pdbID + "; saved "
                 + filteredFiles.size() + " RNA chains");
@@ -708,6 +731,8 @@ public class DockerController {
 
         Set<String> requestedAuthChains = parseRequestedAuthChains(chain);
         List<BeemMappingParser.Entry> allMappings = BeemMappingParser.readCsv(mapping);
+        Set<String> caseConflicts = PreprocessedStructureName.caseConflicts(
+                allMappings.stream().map(BeemMappingParser.Entry::originalChainId).toList());
         List<BeemMappingParser.Entry> selectedMappings =
                 BeemMappingParser.selectByOriginalAuthChains(allMappings, requestedAuthChains);
 
@@ -779,7 +804,7 @@ public class DockerController {
                 }
 
                 save(structure, preprocessedFolder, pdbID, originalAuthChain, newChainId, bundle,
-                        filtered.model());
+                        filtered.model(), caseConflicts.contains(originalAuthChain));
                 savedAuthChains.add(originalAuthChain);
             }
         }
@@ -818,22 +843,26 @@ public class DockerController {
         return requestedAuthChains;
     }
 
-    private void save(Structure f, Path preprocessedFolder, String pdbID, int model) throws Exception {
+    private void save(Structure f, Path preprocessedFolder, String pdbID, int model,
+                      boolean caseConflict) throws Exception {
         // A legacy PDB chain corresponds to the auth chain used in the CSV input.
         var chain = f.getChains().getFirst();
         var chainId = chain.getName() == null || chain.getName().isBlank()
                 ? chain.getId()
                 : chain.getName();
-        var dst = preprocessedFolder.resolve(new PreprocessedStructureName(pdbID, chainId, model).baseName());
+        var name = new PreprocessedStructureName(pdbID, chainId, model);
+        var dst = preprocessedFolder.resolve(caseConflict ? name.disambiguatedBaseName() : name.baseName());
         bioJavaController.save(f, dst);
         logger.info("Saved filtered RNA structure for " + pdbID + ": auth chain " + chainId
                 + ", source PDB " + pdbID + ", output base path " + dst);
     }
 
     private void save(Structure structure, Path preprocessedFolder, String pdbID,
-                      String originalAuthChain, String bundleChain, String bundleFile, int model) throws Exception {
+                      String originalAuthChain, String bundleChain, String bundleFile, int model,
+                      boolean caseConflict) throws Exception {
         // Keep the BeEM one-character chain inside the PDB, but use the original auth chain in the output name.
-        var dst = preprocessedFolder.resolve(new PreprocessedStructureName(pdbID, originalAuthChain, model).baseName());
+        var name = new PreprocessedStructureName(pdbID, originalAuthChain, model);
+        var dst = preprocessedFolder.resolve(caseConflict ? name.disambiguatedBaseName() : name.baseName());
         bioJavaController.save(structure, dst);
         logger.info("Saved filtered RNA structure for " + pdbID + ": auth chain " + originalAuthChain
                 + ", bundle chain " + bundleChain + ", source bundle " + bundleFile

@@ -65,11 +65,14 @@ public class BioJavaController {
             if (!requestedModels.contains(model)) {
                 continue;
             }
-            for (Chain chain : structure.getModel(model)) {
+            var chains = structure.getModel(model);
+            var conflicts = PreprocessedStructureName.caseConflicts(
+                    chains.stream().map(Chain::getName).filter(Objects::nonNull).toList());
+            for (Chain chain : chains) {
                 if (filter.test(chain)) {
                     StructureImpl singleChainStructure = new StructureImpl();
                     singleChainStructure.addChain(chain);
-                    structures.add(new FilteredStructure(singleChainStructure, model));
+                    structures.add(new FilteredStructure(singleChainStructure, model, conflicts.contains(chain.getName())));
                 }
             }
         }
@@ -101,19 +104,40 @@ public class BioJavaController {
         return models;
     }
 
-    public record FilteredStructure(Structure structure, int model) {
+    public record FilteredStructure(Structure structure, int model, boolean caseConflict) {
+        public FilteredStructure(Structure structure, int model) {
+            this(structure, model, false);
+        }
     }
 
     public void save(Structure structure, Path dst) throws IOException {
+        Path pdbPath = dst.resolveSibling(dst.getFileName() + ".pdb");
+        Path cifPath = dst.resolveSibling(dst.getFileName() + ".cif");
+        checkFilenameCase(pdbPath);
+        checkFilenameCase(cifPath);
         String pdbContent = structure.toPDB();
         String cifContent = structure.toMMCIF().replace(",", ".");
-        try (FileWriter writer = new FileWriter(dst.resolveSibling(dst.getFileName()+".pdb").toFile())) {
+        try (FileWriter writer = new FileWriter(pdbPath.toFile())) {
             writer.write(pdbContent);
         }
-        try (FileWriter writer = new FileWriter(dst.resolveSibling(dst.getFileName()+".cif").toFile())) {
+        try (FileWriter writer = new FileWriter(cifPath.toFile())) {
             writer.write(cifContent);
         }
 
+    }
+
+    private void checkFilenameCase(Path path) throws IOException {
+        if (!Files.exists(path)) return;
+        String expected = path.getFileName().toString();
+        int chainStart = expected.indexOf('_');
+        try (var files = Files.list(path.toAbsolutePath().getParent())) {
+            if (files.map(file -> file.getFileName().toString()).anyMatch(actual -> actual.equals(expected)
+                    || (chainStart > 0 && actual.equalsIgnoreCase(expected)
+                            && actual.substring(chainStart).equals(expected.substring(chainStart))))) {
+                return;
+            }
+        }
+        throw new IOException("Cannot save " + path + ": a file with different letter case already exists.");
     }
 
     public Path downloadPDB(String pdbId, String outputFolderPath) throws StructureException, IOException {

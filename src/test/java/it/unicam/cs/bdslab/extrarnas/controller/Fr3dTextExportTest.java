@@ -34,7 +34,7 @@ class Fr3dTextExportTest {
         assertEquals(2, items.getFirst().structure().getPairs().size());
         assertEquals(1, exporter.exportForTool(TOOL.FR3D, workspace, BPSEQ, null));
         assertEquals(List.of("1 A 4", "2 G 3", "3 C 2", "4 U 1"),
-                Files.readAllLines(workspace.resolve("output/TEST_A_1_FR3D.bpseq.txt")));
+                Files.readAllLines(workspace.resolve("output/TEST_a_1_FR3D.bpseq.txt")));
     }
 
     @Test
