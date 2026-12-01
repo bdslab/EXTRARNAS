@@ -31,7 +31,7 @@ ANNOTATION: ( [GUWCHS] [GUWCHS] [ct] )                 // Base-pair edge annotat
           | ( [<>] [<>] )                              // Stack annotations: >>, <<, <>, ><
           | 'XXX';                                     // Unknown annotation placeholder
 
-INT: [0-9]+;                                           // Integer (position indices)
+INT: '-'? [0-9]+;                                      // PDB residue numbers can be negative.
 
 NUCLEOTIDE: [ACGUacguTtRrYysSWwKkMmBbDdHhVvNn0-9]+;        // Standard and degenerate nucleotide codes
 

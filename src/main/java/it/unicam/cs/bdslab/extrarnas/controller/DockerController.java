@@ -431,17 +431,41 @@ public class DockerController {
     }
     
     public void baRNAba() throws InterruptedException {
-        String shellCmd =
-                "mkdir -p /data/barnaba-output && " +
-                        "for file in " + this.preprocessingPath + "/*.pdb; do " +
-                        "filename=$(basename \"$file\"); " +
-                        "name=\"${filename%.}\"; " +
-                        "./barnaba/bin/barnaba ANNOTATE --pdb \"$file\" 2> ${name}.err;" +
-                        "cat ${name}.err outfile.ANNOTATE.pairing.out > ${name}.pairing.out;" +
-                        "cat ${name}.err outfile.ANNOTATE.stacking.out >> ${name}.stacking.out;" +
-                        "mv ${name}.pairing.out \"/data/barnaba-output/${name}.ANNOTATE.pairing.out\"; " +
-                        "mv ${name}.stacking.out \"/data/barnaba-output/${name}.ANNOTATE.stacking.out\"; " +
-                        "done";
+        // Barnaba reports resSeq without the PDB insertion code.
+        String shellCmd = """
+                set -e
+                shopt -s nullglob
+                scratch=$(mktemp -d)
+                (
+                    trap 'rm -rf -- "$scratch"' EXIT
+                    cd "$scratch"
+                    mkdir -p "/data/barnaba-output"
+                    for file in "/data/preprocessed"/*.pdb; do
+                        filename=${file##*/}
+                        input=${filename%.pdb}.compact.pdb
+                        : > residue-map
+                        awk '
+                            /^(ATOM  |HETATM)/ {
+                                residue = substr($0, 22, 6)
+                                if (residue != previous) {
+                                    if (++indexNumber > 9999) exit 1
+                                    previous = residue
+                                    insertion = substr(residue, 6, 1)
+                                    printf "# residue-map %d %d %s\\n", indexNumber, substr(residue, 2, 4), insertion > "residue-map"
+                                }
+                                $0 = substr($0, 1, 22) sprintf("%4d ", indexNumber) substr($0, 28)
+                            }
+                            { print }
+                        ' "$file" > "$input"
+                        /home/barnaba/bin/barnaba ANNOTATE --pdb "$input" 2> barnaba.err
+                        for kind in pairing stacking; do
+                            cat residue-map barnaba.err "outfile.ANNOTATE.$kind.out" > "$input.ANNOTATE.$kind.out"
+                            mv "$input.ANNOTATE.$kind.out" "/data/barnaba-output/"
+                            rm "outfile.ANNOTATE.$kind.out"
+                        done
+                    done
+                )
+                """;
 
         // Create exec command
         ExecCreateCmdResponse execCreateCmdResponse = dockerClient.execCreateCmd(container.getId()).withAttachStdout(true).withAttachStderr(true).withCmd("bash", "-c", shellCmd).exec();
@@ -478,10 +502,11 @@ public class DockerController {
     public void fr3d() throws InterruptedException {
         String shellCmd =
                 "cd /home/fr3d-python/fr3d/classifiers/ && " +
-                        "for file in " + this.preprocessingPath + "/*.cif; do " +
-                        "filename=$(basename \"$file\" .cif); " +
-                        "python NA_pairwise_interactions.py -o /data/fr3d-output/ -f ebi_json --input " + this.preprocessingPath + " ${filename}.cif; " +
-                      //  "mv /data/fr3d-output/${filename}_*_basepair.json /data/fr3d-output/${filename}_basepair.json; " +
+                        "mkdir -p \"/data/fr3d-output\" && " +
+                        "for file in \"/data/preprocessed\"/*.cif; do " +
+                        "  [ -f \"$file\" ] || continue; " +
+                        "  python NA_pairwise_interactions.py -o \"/data/fr3d-output\" -f txt " +
+                        "    --input \"/data/preprocessed\" \"${file##*/}\" || exit 1; " +
                         "done";
 
         // Create exec command

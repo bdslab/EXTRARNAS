@@ -31,6 +31,14 @@ public class JSONX3dnaListener extends JSONBaseListener {
 
     private static final Logger logger = LoggerFactory.getLogger(JSONX3dnaListener.class);
 
+    private static final Pattern RESIDUE = Pattern.compile(
+            "^(?:([A-Za-z0-9]+)/|([A-Za-z]+)|([A-Za-z0-9]{3}))(-?[0-9]+)(?:\\^([^\\s]))?$");
+    private final java.util.function.ToIntBiFunction<Integer, String> resolve;
+
+    public JSONX3dnaListener(java.util.function.ToIntBiFunction<Integer, String> resolve) {
+        this.resolve = resolve;
+    }
+
     /** Builder for the final RNA secondary structure. */
     private ExtendedRNASecondaryStructure.Builder structureBuilder;
 
@@ -207,48 +215,15 @@ public class JSONX3dnaListener extends JSONBaseListener {
     }
 
     private void buildPair(String val, boolean nt1) {
-        String[] n = extractNucleotideValue(val);
-
+        Matcher match = RESIDUE.matcher(val);
+        if (!match.matches()) throw new IllegalArgumentException("Invalid DSSR residue: " + val);
+        String nucleotide = val.substring(0, 1);
+        int index = resolve.applyAsInt(Integer.parseInt(match.group(4)), match.group(5));
         if (nt1) {
-            pairBuilder.setPos1(Integer.parseInt(n[1]));
-            pairBuilder.setNucleotide1(n[0]);
+            pairBuilder.setPos1(index).setNucleotide1(nucleotide);
         } else {
-            pairBuilder.setPos2(Integer.parseInt(n[1]));
-            pairBuilder.setNucleotide2(n[0]);
+            pairBuilder.setPos2(index).setNucleotide2(nucleotide);
         }
-    }
-
-    private String[] extractNucleotideValue(String val) {
-        String regex = "^(?:([A-Z]+[0-9]+)/([0-9]+)|([A-Z]+)([0-9]+)|([A-Z0-9]{3})([0-9]+))$";
-        Pattern pattern = Pattern.compile(regex);
-        Matcher matcher = pattern.matcher(val);
-
-        String nucleotide = null;
-        int index = 0;
-        if (matcher.matches()) {
-            if (matcher.group(1) != null) {
-                // Slash case
-                nucleotide = matcher.group(1);
-                index += Integer.parseInt(matcher.group(2));
-            } else if (matcher.group(3) != null) {
-                // No-slash case
-                nucleotide = matcher.group(3);
-                index += Integer.parseInt(matcher.group(4));
-            } else {
-                // Three-letter case
-                nucleotide = matcher.group(5);
-                index += Integer.parseInt(matcher.group(6));
-            }
-        } else {
-            logger.warn("Unrecognised residue format: '{}'. Expected patterns: 'LETTERS+DIGITS/DIGITS' or 'LETTERS+DIGITS'", val);
-        }
-
-        if (nucleotide != null && nucleotide.length() > 1) {
-            logger.warn("Nucleotide string '{}' has length >1 – truncating to first character (uncommon residue) '{}'.", nucleotide, nucleotide.charAt(0));
-            nucleotide = nucleotide.substring(0, 1);
-        }
-
-        return new String[]{nucleotide, String.valueOf(index)};
     }
 
     private void buildSequence(String val, JSONParser.MemberContext ctx) {

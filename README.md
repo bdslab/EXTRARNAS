@@ -90,6 +90,15 @@ mvn clean package
 This will place the executable `EXTRARNAS-fat.jar` and its required `docker/` folder in the `target/` directory.
 
 
+For residues with PDB insertion codes (for example `190`, `190^A` and `190^B`),
+BPSEQ positions refer to the full sequence of the selected chain. FR3D writes
+`*_basepair.txt` with full unit identifiers. Rerun FR3D on structures with
+insertions if the workspace contains only older FR3D JSON.
+
+Barnaba runs on a temporary renumbered PDB and stores its residue mapping in
+the raw output. Rerun Barnaba to recover ambiguous pairs in older output.
+Legacy pairs with unresolved endpoints are skipped with a warning.
+
 ## Usage
 
 To start EXTRARNAS, simply run the jar file via terminal. 

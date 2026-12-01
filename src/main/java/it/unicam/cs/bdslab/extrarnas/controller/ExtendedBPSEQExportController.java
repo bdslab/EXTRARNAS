@@ -8,6 +8,9 @@ import it.unicam.cs.bdslab.extrarnas.parser.listeners.barnaba.BarnabaGrammarPars
 import it.unicam.cs.bdslab.extrarnas.parser.listeners.bpnet.BpnetGrammarLexer;
 import it.unicam.cs.bdslab.extrarnas.parser.listeners.bpnet.BpnetGrammarParser;
 import it.unicam.cs.bdslab.extrarnas.parser.listeners.bpnet.BpnetParserCustomListener;
+import it.unicam.cs.bdslab.extrarnas.parser.listeners.fred.Fr3dTextGrammarLexer;
+import it.unicam.cs.bdslab.extrarnas.parser.listeners.fred.Fr3dTextGrammarParser;
+import it.unicam.cs.bdslab.extrarnas.parser.listeners.fred.Fr3dTextListener;
 import it.unicam.cs.bdslab.extrarnas.parser.listeners.fred.JSONFr3dListener;
 import it.unicam.cs.bdslab.extrarnas.parser.listeners.mcannotate.McAnnotateCustomListener;
 import it.unicam.cs.bdslab.extrarnas.parser.listeners.mcannotate.McAnnotateGrammarLexer;
@@ -20,10 +23,14 @@ import it.unicam.cs.bdslab.extrarnas.parser.listeners.rnaview.RNAviewGrammarLexe
 import it.unicam.cs.bdslab.extrarnas.parser.listeners.rnaview.RNAviewGrammarParser;
 import it.unicam.cs.bdslab.extrarnas.parser.listeners.x3dna.JSONX3dnaListener;
 import it.unicam.cs.bdslab.extrarnas.parser.models.ExtendedRNASecondaryStructure;
+import it.unicam.cs.bdslab.extrarnas.parser.models.Pair;
 import it.unicam.cs.bdslab.extrarnas.parser.output.RNASecondaryStructurePrinter;
 import it.unicam.cs.bdslab.extrarnas.view.utils.TOOL;
+import org.antlr.v4.runtime.BaseErrorListener;
 import org.antlr.v4.runtime.CharStreams;
 import org.antlr.v4.runtime.CommonTokenStream;
+import org.antlr.v4.runtime.RecognitionException;
+import org.antlr.v4.runtime.Recognizer;
 import org.antlr.v4.runtime.tree.ParseTreeWalker;
 
 import java.io.IOException;
@@ -31,8 +38,8 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.*;
+import java.util.function.Predicate;
 import java.util.logging.Logger;
-import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 public class ExtendedBPSEQExportController {
@@ -67,18 +74,16 @@ public class ExtendedBPSEQExportController {
         int exported = 0;
         for (ExportItem item : structures) {
             logger.info("Exporting structure " + item.baseName() + item.suffix() + " for tool " + tool.getName());
-            BioJavaController.FullChainSequence fullSequence =
-                    loadFullChainSequence(sharedDirectory, item.baseName());
-
-            if (tool == TOOL.FR3D || tool == TOOL.X3DNA) {
-                item.structure().remapPositions(fullSequence::remapSeqId);
+            if (tool != TOOL.FR3D && tool != TOOL.X3DNA) {
+                var fullSequence = loadFullChainSequence(sharedDirectory, item.baseName());
+                if (tool == TOOL.RNAPOLIS_ANNOTATOR || tool == TOOL.RNAVIEW) {
+                    item.structure().remapPositions(fullSequence::originalIndexForCompactedIndex);
+                }
+                if (tool == TOOL.BARNABA) {
+                    remapBarnaba(item, fullSequence);
+                }
+                item.structure().setSequence(fullSequence.sequence());
             }
-
-            if (tool == TOOL.RNAPOLIS_ANNOTATOR || tool == TOOL.RNAVIEW) {
-                item.structure().remapPositions(fullSequence::originalIndexForCompactedIndex);
-            }
-
-            item.structure().setSequence(fullSequence.sequence());
 
             if (secondaryStrcutureFormat != null) {
                 String content = printer.printCanonicalBPSEQ(item.structure());
@@ -162,15 +167,59 @@ public class ExtendedBPSEQExportController {
         return result;
     }
 
-    
+    private void remapBarnaba(ExportItem item, BioJavaController.FullChainSequence fullSequence) {
+        var residueMap = item.barnabaResidues();
+        Map<Integer, Integer> positions = new HashMap<>();
+        var structure = item.structure();
+        for (var pair : structure.getPairs()) {
+            for (int number : new int[]{pair.getPos1(), pair.getPos2()}) {
+                positions.computeIfAbsent(number, key -> {
+                    var residue = residueMap == null
+                            ? new BarnabaCustomListener.PdbResidue(key, "")
+                            : residueMap.get(key);
+                    if (residue == null || (residueMap == null && fullSequence.hasInsertionsAt(key))) {
+                        return -1;
+                    }
+                    try {
+                        return fullSequence.remapResidue(residue.number(), residue.insertion());
+                    } catch (IllegalArgumentException e) {
+                        return -1;
+                    }
+                });
+            }
+        }
+        int count = structure.getPairs().size();
+        Predicate<Pair> unresolved =
+                pair -> positions.get(pair.getPos1()) < 0 || positions.get(pair.getPos2()) < 0;
+        structure.getPairs().removeIf(unresolved);
+        structure.getCanonical().removeIf(unresolved);
+        if (count > structure.getPairs().size()) {
+            logger.warning("Skipped " + (count - structure.getPairs().size())
+                    + " Barnaba pairs with unresolved residues in " + item.baseName());
+        }
+        structure.remapPositions(positions::get);
+    }
+
     private List<ExportItem> parseBarnaba(Path folder) throws IOException {
-        List<ExportItem> result = new ArrayList<>();
+        String compactSuffix = ".compact.pdb.ANNOTATE.pairing.out";
+        Map<String, Path> filesByBaseName = new TreeMap<>();
         for (Path file : listFiles(folder, ".ANNOTATE.pairing.out")) {
+            String baseName = baseNameFor(TOOL.BARNABA, file);
+            if (file.getFileName().toString().endsWith(compactSuffix)) {
+                filesByBaseName.put(baseName, file);
+            } else {
+                filesByBaseName.putIfAbsent(baseName, file);
+            }
+        }
+        List<ExportItem> result = new ArrayList<>();
+        for (var entry : filesByBaseName.entrySet()) {
+            Path file = entry.getValue();
             var lexer = new BarnabaGrammarLexer(CharStreams.fromPath(file));
             var parser = new BarnabaGrammarParser(new CommonTokenStream(lexer));
             var listener = new BarnabaCustomListener();
             ParseTreeWalker.DEFAULT.walk(listener, parser.barnabaFile());
-            result.add(new ExportItem(baseNameFor(TOOL.BARNABA, file), "", listener.getStructure()));
+            var residueMap = file.getFileName().toString().endsWith(compactSuffix) ? listener.getResidueMap() : null;
+            result.add(new ExportItem(entry.getKey(), "", listener.getStructure(), residueMap));
         }
         return result;
     }
@@ -189,14 +238,54 @@ public class ExtendedBPSEQExportController {
 
     private List<ExportItem> parseFR3D(Path folder) throws IOException {
         List<ExportItem> result = new ArrayList<>();
+        Set<String> parsed = new HashSet<>();
+        for (Path file : listFiles(folder, "_basepair.txt")) {
+            String name = stripSuffixes(file.getFileName().toString(), "_basepair.txt");
+            var sequence = loadFullChainSequence(folder.getParent(), name);
+            result.add(new ExportItem(name, "", parseFr3dText(file, sequence)));
+            parsed.add(name);
+        }
         for (Path file : listFiles(folder, ".json")) {
+            String name = baseNameFor(TOOL.FR3D, file);
+            if (parsed.contains(name)) continue;
+            var sequence = loadFullChainSequence(folder.getParent(), name);
+            if (!sequence.insertions().isEmpty()) {
+                throw new IOException("FR3D JSON omits insertion codes for " + name + "; rerun FR3D.");
+            }
             var lexer = new JSONLexer(CharStreams.fromPath(file));
             var parser = new JSONParser(new CommonTokenStream(lexer));
             var listener = new JSONFr3dListener();
             ParseTreeWalker.DEFAULT.walk(listener, parser.json());
-            result.add(new ExportItem(baseNameFor(TOOL.FR3D, file), "", listener.getStructure()));
+            var structure = listener.getStructure();
+            structure.remapPositions(sequence::remapSeqId);
+            structure.setSequence(sequence.sequence());
+            result.add(new ExportItem(name, "", structure));
         }
         return result;
+    }
+
+    private ExtendedRNASecondaryStructure parseFr3dText(Path file, BioJavaController.FullChainSequence sequence)
+            throws IOException {
+        var errors = new BaseErrorListener() {
+            @Override
+            public void syntaxError(Recognizer<?, ?> recognizer, Object offendingSymbol, int line,
+                                    int column, String message, RecognitionException e) {
+                throw new IllegalArgumentException("line " + line + ", column " + (column + 1) + ": " + message, e);
+            }
+        };
+        var lexer = new Fr3dTextGrammarLexer(CharStreams.fromPath(file));
+        lexer.removeErrorListeners();
+        lexer.addErrorListener(errors);
+        var parser = new Fr3dTextGrammarParser(new CommonTokenStream(lexer));
+        parser.removeErrorListeners();
+        parser.addErrorListener(errors);
+        var listener = new Fr3dTextListener(sequence.sequence(), sequence::remapResidue);
+        try {
+            ParseTreeWalker.DEFAULT.walk(listener, parser.fr3dFile());
+        } catch (IllegalArgumentException e) {
+            throw new IOException("Cannot parse FR3D output " + file + ": " + e.getMessage(), e);
+        }
+        return listener.getStructure();
     }
 
     private List<ExportItem> parseX3DNA(Path folder) throws IOException {
@@ -204,9 +293,16 @@ public class ExtendedBPSEQExportController {
         for (Path file : listFiles(folder, ".json")) {
             var lexer = new JSONLexer(CharStreams.fromPath(file));
             var parser = new JSONParser(new CommonTokenStream(lexer));
-            var listener = new JSONX3dnaListener();
-            ParseTreeWalker.DEFAULT.walk(listener, parser.json());
-            result.add(new ExportItem(baseNameFor(TOOL.X3DNA, file), "", listener.getStructure()));
+            String name = baseNameFor(TOOL.X3DNA, file);
+            var sequence = loadFullChainSequence(folder.getParent(), name);
+            var listener = new JSONX3dnaListener(sequence::remapResidue);
+            try {
+                ParseTreeWalker.DEFAULT.walk(listener, parser.json());
+            } catch (IllegalArgumentException ex) {
+                throw new IOException("Cannot export " + file + ": " + ex.getMessage(), ex);
+            }
+            listener.getStructure().setSequence(sequence.sequence());
+            result.add(new ExportItem(name, "", listener.getStructure()));
         }
         return result;
     }
@@ -240,21 +336,33 @@ public class ExtendedBPSEQExportController {
     private String baseNameFor(TOOL tool, Path file) {
         String name = file.getFileName().toString();
 
-        return Arrays.stream((switch (tool) {
+        String cleaned = switch (tool) {
             case RNAVIEW -> stripSuffixes(name, ".pdb.out", ".out");
             case RNAPOLIS_ANNOTATOR -> stripSuffixes(name, ".3db");
-            case BARNABA -> stripSuffixes(name, ".pdb.ANNOTATE.pairing.out", ".pdb.ANNOTATE.stacking.out", ".out", ".cif.ANNOTATE.pairing.out");
+            case BARNABA -> stripSuffixes(name, ".compact.pdb.ANNOTATE.pairing.out",
+                    ".pdb.ANNOTATE.pairing.out", ".cif.ANNOTATE.pairing.out");
             case BPNET -> {
-                String cleaned = stripSuffixes(name, ".out");
-                int split = cleaned.indexOf('.');
-                yield split > 0 ? cleaned.substring(0, split) : cleaned;
+                String bpnetName = stripSuffixes(name, ".out");
+                int split = bpnetName.indexOf('.');
+                yield split > 0 ? bpnetName.substring(0, split) : bpnetName;
             }
             case FR3D -> stripSuffixes(name, "_basepair.json", ".json");
             case X3DNA -> stripSuffixes(name, "_dssr.json", ".json");
             case MC_ANNOTATE -> stripSuffixes(name, ".txt");
-        }).split("_"))
-                .limit(2)
-                .collect(Collectors.joining("_"));
+        };
+        if (tool == TOOL.FR3D) {
+            // FR3D appends the chain inside the CIF to the input basename.
+            int last = cleaned.lastIndexOf('_');
+            if (last > cleaned.indexOf('_')) {
+                String inputName = cleaned.substring(0, last);
+                Path inputs = file.getParent().resolveSibling("preprocessed");
+                if (Files.isRegularFile(inputs.resolve(inputName + ".cif"))
+                        || !Files.isRegularFile(inputs.resolve(cleaned + ".cif"))) {
+                    return inputName;
+                }
+            }
+        }
+        return cleaned;
     }
 
     private static String stripSuffixes(String value, String... suffixes) {
@@ -277,6 +385,10 @@ public class ExtendedBPSEQExportController {
                 .toUpperCase(Locale.ROOT);
     }
 
-    public record ExportItem(String baseName, String suffix, ExtendedRNASecondaryStructure structure) {
+    public record ExportItem(String baseName, String suffix, ExtendedRNASecondaryStructure structure,
+                             Map<Integer, BarnabaCustomListener.PdbResidue> barnabaResidues) {
+        public ExportItem(String baseName, String suffix, ExtendedRNASecondaryStructure structure) {
+            this(baseName, suffix, structure, null);
+        }
     }
 }
