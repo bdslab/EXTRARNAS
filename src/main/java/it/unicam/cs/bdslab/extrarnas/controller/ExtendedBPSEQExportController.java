@@ -138,7 +138,7 @@ public class ExtendedBPSEQExportController {
             throws IOException {
         ExportItem result = switch (item.annotations()) {
             case AuthorAnnotations author -> new ExportItem(item.baseName(), item.suffix(),
-                    remapAuthorPairs(author, sequence, tool == TOOL.FR3D));
+                    remapAuthorPairs(tool, author, sequence));
             case IndexedAnnotations indexed -> {
                 var ready = new ExportItem(item.baseName(), item.suffix(), indexed.structure(), indexed.barnabaResidues());
                 switch (tool) {
@@ -151,7 +151,7 @@ public class ExtendedBPSEQExportController {
                         }
                         ready.structure().remapPositions(sequence::remapSeqId);
                     }
-                    default -> { } // Preserve the indices reported by BPNet and MC-Annotate.
+                    default -> throw new IllegalStateException("Unexpected indexed annotations for " + tool);
                 }
                 yield ready;
             }
@@ -161,15 +161,22 @@ public class ExtendedBPSEQExportController {
     }
 
     private ExtendedRNASecondaryStructure remapAuthorPairs(
-            AuthorAnnotations annotations, BioJavaController.FullChainSequence sequence, boolean fr3d)
+            TOOL tool, AuthorAnnotations annotations, BioJavaController.FullChainSequence sequence)
             throws IOException {
         var builder = new ExtendedRNASecondaryStructure.Builder();
         try {
             for (AuthorPair pair : annotations.pairs()) {
+                if (tool == TOOL.BPNET
+                        && (hasAmbiguousBpnetResidue(pair.first(), sequence) || hasAmbiguousBpnetResidue(pair.second(), sequence))) {
+                    logger.warning("Skipping BPNet interaction in " + annotations.file() + " ("
+                            + pair.first().location() + "; " + pair.second().location()
+                            + "): missing insertion code for a residue number with insertions.");
+                    continue;
+                }
                 int first = resolveAuthorResidue(pair.first(), sequence);
                 int second = resolveAuthorResidue(pair.second(), sequence);
                 // FR3D writes both directions of each interaction.
-                if (!fr3d || first < second) {
+                if (tool != TOOL.FR3D || first < second) {
                     builder.addPair(new Pair(first, second, pair.first().nucleotide(), pair.second().nucleotide(), pair.type()));
                 }
             }
@@ -177,6 +184,10 @@ public class ExtendedBPSEQExportController {
             throw new IOException("Cannot export " + annotations.file() + ": " + ex.getMessage(), ex);
         }
         return builder.build();
+    }
+
+    private boolean hasAmbiguousBpnetResidue(AuthorPair.Residue residue, BioJavaController.FullChainSequence sequence) {
+        return residue.insertion().isEmpty() && sequence.hasInsertionsAt(residue.number());
     }
 
     private int resolveAuthorResidue(AuthorPair.Residue residue, BioJavaController.FullChainSequence sequence) {
@@ -279,7 +290,7 @@ public class ExtendedBPSEQExportController {
             var parser = new BpnetGrammarParser(new CommonTokenStream(lexer));
             var listener = new BpnetParserCustomListener();
             ParseTreeWalker.DEFAULT.walk(listener, parser.bpnetFile());
-            result.add(new ParsedItem(baseNameFor(TOOL.BPNET, file), "", listener.getStructure()));
+            result.add(new ParsedItem(baseNameFor(TOOL.BPNET, file), "", new AuthorAnnotations(file, listener.getPairs())));
         }
         return result;
     }
@@ -351,7 +362,7 @@ public class ExtendedBPSEQExportController {
             var parser = new McAnnotateGrammarParser(new CommonTokenStream(lexer));
             var listener = new McAnnotateCustomListener();
             ParseTreeWalker.DEFAULT.walk(listener, parser.mcAnnotateFile());
-            result.add(new ParsedItem(baseNameFor(TOOL.MC_ANNOTATE, file), "", listener.getStructure()));
+            result.add(new ParsedItem(baseNameFor(TOOL.MC_ANNOTATE, file), "", new AuthorAnnotations(file, listener.getPairs())));
         }
         return result;
     }

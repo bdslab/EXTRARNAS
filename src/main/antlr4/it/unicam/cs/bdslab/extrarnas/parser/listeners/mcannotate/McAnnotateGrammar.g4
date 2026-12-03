@@ -42,22 +42,26 @@ basePairsSection
     ;                                         // Base-pairs section
 
 residueLine
-    : IDENTIFIER COLON IDENTIFIER SUGAR? ANTI_SYN?
+    : residue=RESIDUE_ID COLON nucleotide=(IDENTIFIER | RESIDUE_ID) SUGAR? ANTI_SYN?
     ;                               // es. C1 : A C3p_endo anti   /   '3'1 : U C2p_endo anti
 
 adjacentLine
-    : PAIR_ID COLON ADJACENT_5P DIRECTION PAIRING?
+    : residuePair COLON ADJACENT_5P DIRECTION PAIRING?
     ;                                         // es. C1-C2 : adjacent_5p upward
 
 nonAdjacentLine
-    : PAIR_ID COLON DIRECTION (PAIRING ORIENTATION*)?
+    : residuePair COLON DIRECTION (PAIRING ORIENTATION*)?
     ;                                         // es. C37-C104 : inward   /   '3'24-'3'56 : inward pairing
 
 basePairLine
-    : PAIR_ID COLON NUCLEOTIDE_PAIR BOND+
+    : residuePair COLON NUCLEOTIDE_PAIR BOND+
       ( ADJACENT_5P | DIRECTION | PAIRING | ORIENTATION | ADDITIONAL | SAENGER | INT)*
     ;                                       // es. '3'2-'3'118 : G-C Ww/Ws pairing antiparallel cis one_hbond 130
 
+
+residuePair
+    : first=RESIDUE_ID '-' second=RESIDUE_ID
+    ;
 
 countLine
     : COUNT_STACKINGS
@@ -93,17 +97,14 @@ ORIENTATION : 'antiparallel' | 'parallel' | 'cis' | 'trans' ;
 ANTI_SYN    : 'anti' | 'syn' ;
 SAENGER: [XVI]+;                              // Saenger classification (e.g., XI, VI)
 SUGAR       : [a-zA-Z0-9_]+? ( 'endo' | 'exo' ) ;  // Sugar pucker (e.g., C3p_endo)
-PAIR_ID : RESREF '-' RESREF ;                 // C36-C104  oppure  '3'1-'3'120
-fragment RESREF
-    : '\'' [A-Za-z0-9]+ '\'' [0-9]+           // chain con apici:  '3'1
-    | [A-Za-z] [0-9]+                          // chain a lettera:  C1
+RESIDUE_ID
+    : ('\'' [A-Za-z0-9]+ '\'' | [A-Za-z]) '-'? [0-9]+ ('.' [A-Za-z0-9])?
     ;
 
 INT             : [0-9]+ ;
 
 IDENTIFIER
-    : '\'' [A-Za-z0-9]+ '\'' [0-9]+           // residue id, chain con apici:  '3'1
-    | [A-Za-z] [A-Za-z0-9]*                    // residue id (C1) oppure nucleotide (A,U,G,C)
+    : [A-Za-z] [A-Za-z0-9]*                    // nucleotide (A, U, G, C)
     | [0-9] [A-Za-z0-9]*                       // nucleotide (2MG, 5MC...)
     ;
 
