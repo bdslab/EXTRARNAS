@@ -99,7 +99,7 @@ To compile the application and generate the executable package, run:
 ```bash
 mvn clean package
 ```
-This will place the executable `EXTRARNAS-fat.jar` and its required `docker/` folder in the `target/` directory.
+The build produces `target/EXTRARNAS-<version>-fat.jar` and copies the Docker build contexts to `target/docker/`.
 
 
 ## Usage
@@ -108,8 +108,7 @@ To start EXTRARNAS, simply run the jar file via terminal.
 Make sure you are in the same folder where the `.jar` and the `docker/` 
 directory reside. Make sure to also have installed and running Docker. 
 
-We provide three pre-built bundles for Windows, macOS, and Linux.
-Choose the bundle corresponding to your operating system.
+Download the JAR for Windows, macOS, or Linux and extract `docker.zip` beside it. To run a source build, change to `target/` and launch the `*-fat.jar`.
 
 If your OS is not listed try to build the
 application from source. If the application is not starting up or if you get 
