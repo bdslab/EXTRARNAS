@@ -437,8 +437,10 @@ public class ExtendedBPSEQExportController {
     private String sanitize(String value) {
         String normalized = Objects.requireNonNullElse(value, "unknown").trim();
         if (normalized.isEmpty()) return "unknown";
-        if (PreprocessedStructureName.parse(normalized).isPresent()) {
-            normalized = normalized.substring(0, 4).toUpperCase(Locale.ROOT) + normalized.substring(4);
+        var name = PreprocessedStructureName.parse(normalized);
+        if (name.isPresent()) {
+            String pdbId = name.get().pdbId();
+            normalized = pdbId.toUpperCase(Locale.ROOT) + normalized.substring(pdbId.length());
         }
         return normalized
                 .replaceAll("\\s+", "_")

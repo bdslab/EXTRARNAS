@@ -12,14 +12,14 @@ import java.util.regex.Pattern;
 /** A workspace filename preserves the PDB identifier and the exact author chain. */
 record PreprocessedStructureName(String pdbId, String chain) {
     private static final Pattern NAME =
-            Pattern.compile("([A-Za-z0-9]{4})(-upper|-lower(?:-[1-9][0-9]*)*)?_(.+)");
+            Pattern.compile("([A-Za-z0-9]+)(-upper|-lower(?:-[1-9][0-9]*)*)?_(.+)");
 
     String baseName() {
         return pdbId + "_" + chain;
     }
 
     String disambiguatedBaseName() {
-        // Put the case qualifier next to the fixed-width PDB ID so it cannot be part of the author's chain.
+        // Put the case qualifier before the chain separator so it cannot be part of the author's chain.
         return pdbId + caseSuffix() + "_" + chain;
     }
 

@@ -33,7 +33,7 @@ class ChainCaseWorkspaceTest {
 
     @Test
     void exportsBothChainsAndIgnoresTheSupersededRawFile(@TempDir Path workspace) throws Exception {
-        var source = workspace.resolve("TEST.pdb");
+        var source = workspace.resolve("CustomRNA.pdb");
         Files.writeString(source, """
                 ATOM      1  C1'   G A   1      10.000  10.000  10.000  1.00  0.00           C
                 ATOM      2  C1'   U A   2      11.000  11.000  11.000  1.00  0.00           C
@@ -50,31 +50,31 @@ class ChainCaseWorkspaceTest {
         var inputs = Files.createDirectory(workspace.resolve("preprocessed"));
         for (var entry : bioJava.filterChains(source, "*")) {
             String chain = entry.structure().getChains().getFirst().getName();
-            var name = new PreprocessedStructureName("TEST", chain);
+            var name = new PreprocessedStructureName("CustomRNA", chain);
             bioJava.save(entry.structure(), inputs.resolve(name.disambiguatedBaseName()));
         }
-        Files.writeString(inputs.resolve("TEST_a.pdb"), "legacy");
-        Files.writeString(inputs.resolve("TEST_a.cif"), "legacy");
+        Files.writeString(inputs.resolve("CustomRNA_a.pdb"), "legacy");
+        Files.writeString(inputs.resolve("CustomRNA_a.cif"), "legacy");
         var structures = PreprocessedStructureStore.list(inputs);
         assertEquals(List.of("A", "a"), structures.stream().map(StructureInfo::getChain).toList());
 
         var raw = Files.createDirectory(workspace.resolve("x3dna-output"));
-        Files.writeString(raw.resolve("TEST_a_dssr.json"),
+        Files.writeString(raw.resolve("CustomRNA_a_dssr.json"),
                 "{\"pairs\":[{\"nt1\":\"A.G1\",\"nt2\":\"A.U2\",\"LW\":\"cWW\"}]}");
-        Files.writeString(raw.resolve("TEST-upper_A_dssr.json"),
+        Files.writeString(raw.resolve("CustomRNA-upper_A_dssr.json"),
                 "{\"pairs\":[{\"nt1\":\"A.G1\",\"nt2\":\"A.U2\",\"LW\":\"cWW\"}]}");
-        Files.writeString(raw.resolve("TEST-lower_a_dssr.json"),
+        Files.writeString(raw.resolve("CustomRNA-lower_a_dssr.json"),
                 "{\"pairs\":[{\"nt1\":\"a.A3\",\"nt2\":\"a.U4\",\"LW\":\"cWW\"}]}");
         assertEquals(2, ExtendedBPSEQExportController.getInstance().exportForTool(TOOL.X3DNA, workspace, BPSEQ, null));
         assertEquals(List.of("1 G 2", "2 U 1"),
-                Files.readAllLines(workspace.resolve("output/TEST-upper_A_X3DNA.bpseq.txt")));
+                Files.readAllLines(workspace.resolve("output/CUSTOMRNA-upper_A_X3DNA.bpseq.txt")));
         assertEquals(List.of("1 A 2", "2 U 1"),
-                Files.readAllLines(workspace.resolve("output/TEST-lower_a_X3DNA.bpseq.txt")));
+                Files.readAllLines(workspace.resolve("output/CUSTOMRNA-lower_a_X3DNA.bpseq.txt")));
 
         PreprocessedStructureStore.delete(inputs, structures.get(1));
         assertEquals(List.of("A"), PreprocessedStructureStore.list(inputs).stream().map(StructureInfo::getChain).toList());
-        assertTrue(Files.exists(inputs.resolve("TEST-upper_A.cif")));
-        assertFalse(Files.exists(inputs.resolve("TEST-lower_a.cif")));
-        assertFalse(Files.exists(inputs.resolve("TEST_a.cif")));
+        assertTrue(Files.exists(inputs.resolve("CustomRNA-upper_A.cif")));
+        assertFalse(Files.exists(inputs.resolve("CustomRNA-lower_a.cif")));
+        assertFalse(Files.exists(inputs.resolve("CustomRNA_a.cif")));
     }
 }
