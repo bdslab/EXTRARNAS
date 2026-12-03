@@ -116,6 +116,17 @@ Run the command-line version with the input CSV, output directory, and comma-sep
 java -jar target/EXTRARNAS-cli.jar -i <input.csv> -o <output-directory> -t rw,ra,ba
 java -jar target/EXTRARNAS-cli.jar -h
 ```
+```bash
+usage: java -jar EXTRARNAS-cli.jar -i <input.csv> -o <output-directory> -t
+            <tools> [Options]
+ -h                        print help
+ -i <arg>                  input csv file with molecules to process
+ -o <arg>                  output directory
+    --shared-core <root>   reuse a persistent CLI core mounted at this
+                           root; -o selects a workspace below it
+ -t <arg>                  comma-separated tools [ra,ma,fr,bp,ba,rw,x3]
+```
+
 ### Parallel CLI calls
 
 Use `--shared-core <root>` to start or reuse the persistent Docker container
