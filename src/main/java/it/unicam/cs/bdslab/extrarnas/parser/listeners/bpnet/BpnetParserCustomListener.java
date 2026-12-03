@@ -1,119 +1,63 @@
 package it.unicam.cs.bdslab.extrarnas.parser.listeners.bpnet;
 
+import it.unicam.cs.bdslab.extrarnas.parser.models.AuthorPair;
 import it.unicam.cs.bdslab.extrarnas.parser.models.BondType;
 import it.unicam.cs.bdslab.extrarnas.parser.models.ExtendedRNASecondaryStructure;
 import it.unicam.cs.bdslab.extrarnas.parser.models.Pair;
 
-import java.util.HashSet;
-import java.util.Set;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 
 /**
- * Custom ANTLR listener for parsing bpnet output files.
- *
- * <p>This listener processes bpnet grammar parse events to build an
- * {@link ExtendedRNASecondaryStructure} object. It handles:
- * <ul>
- *   <li>Header lines containing a position and nucleotide (building the sequence)</li>
- *   <li>Pair lines containing two positions and a bond specification</li>
- *   <li>Conversion of bpnet bond notations into internal {@link BondType} format</li>
- * </ul>
- * The listener reconstructs the RNA sequence in order and builds a set of
- * base‑pair interactions.
+ * Parses BPNet interactions using PDB residue identifiers.
  *
  * @author Francesco Palozzi
- * @see ExtendedRNASecondaryStructure
- * @see BondType
  */
 public class BpnetParserCustomListener extends BpnetGrammarBaseListener {
-
-    /** Builder for the final RNA secondary structure. */
-    private ExtendedRNASecondaryStructure.Builder structureBuilder = new ExtendedRNASecondaryStructure.Builder();
-
-    /** Set of pairs collected during parsing (using a Set to avoid duplicates). */
-    private final Set<Pair> pairs = new HashSet<>();
-
-    /** Accumulator for the nucleotide sequence. */
+    private final Map<SerialPair, AuthorPair> pairs = new LinkedHashMap<>();
     private final StringBuilder sequence = new StringBuilder();
+    private BpnetGrammarParser.ResidueContext currentResidue;
 
-    /** Current position (1‑based index) from the most recent header line. */
-    private int currentPosition;
+    public List<AuthorPair> getPairs() {
+        return List.copyOf(pairs.values());
+    }
 
-    /** Current nucleotide character from the most recent header line. */
-    private String currentNucleotide;
-
-    /**
-     * Returns the parsed RNA secondary structure.
-     *
-     * @return the built {@link ExtendedRNASecondaryStructure}
-     */
+    /** Returns the structure indexed by BPNet's own serial numbers. */
     public ExtendedRNASecondaryStructure getStructure() {
-        return structureBuilder.build();
+        var builder = new ExtendedRNASecondaryStructure.Builder().setSequence(sequence.toString());
+        pairs.forEach((serial, pair) -> builder.addPair(new Pair(serial.first() - 1, serial.second() - 1,
+                pair.first().nucleotide().substring(0, 1), pair.second().nucleotide(), pair.type())));
+        return builder.build();
     }
 
-    /**
-     * Called when entering the root {@code bpnetFile} rule.
-     * Initialises the structure builder.
-     *
-     * @param ctx the parse tree context
-     */
-    @Override
-    public void enterBpnetFile(BpnetGrammarParser.BpnetFileContext ctx) {
-        structureBuilder = new ExtendedRNASecondaryStructure.Builder();
-    }
-
-    /**
-     * Called when exiting the root {@code bpnetFile} rule.
-     * Sets the reconstructed sequence and adds all collected pairs to the structure builder.
-     *
-     * @param ctx the parse tree context
-     */
-    @Override
-    public void exitBpnetFile(BpnetGrammarParser.BpnetFileContext ctx) {
-        structureBuilder.setSequence(sequence.toString());
-        pairs.forEach(pair -> structureBuilder.addPair(pair));
-    }
-
-    /**
-     * Called when entering a {@code pairs} rule (a header line).
-     * Extracts the current position and nucleotide, then appends the nucleotide
-     * to the sequence builder.
-     *
-     * @param ctx the parse tree context
-     */
     @Override
     public void enterPairs(BpnetGrammarParser.PairsContext ctx) {
-        currentPosition = Integer.parseInt(ctx.INT().getFirst().getText());
-        currentNucleotide = String.valueOf(ctx.TEXT().getFirst().getText().charAt(0));
-
-        sequence.append(currentNucleotide);
+        currentResidue = ctx.residue();
+        sequence.append(currentResidue.nucleotide.getText().charAt(0));
     }
 
-    /**
-     * Called when entering a {@code pair} rule (a bond line).
-     * Creates a new {@link Pair} from the current header context and the bond line,
-     * then adds it to the internal set.
-     * <p>
-     * Positions are converted from 1‑based (input) to 0‑based (internal model).
-     *
-     * @param ctx the parse tree context
-     */
     @Override
     public void enterPair(BpnetGrammarParser.PairContext ctx) {
-        int pos1 = currentPosition - 1;
-        int pos2 = Integer.parseInt(ctx.INT().getFirst().getText()) - 1;
-        BondType bt = getType(ctx.BOND().getText());
-        if (pairs.stream().noneMatch(p ->
-                p.getPos1() == pos2
-             && p.getPos2() == pos1
-             && bt.equals(p.getType()))) {
-            pairs.add(new Pair(
-                    pos1,
-                    pos2,
-                    currentNucleotide,
-                    ctx.TEXT().getFirst().getText(),
-                    getType(ctx.BOND().getText()))
-            );
+        var partner = ctx.residue();
+        int first = Integer.parseInt(currentResidue.serial.getText());
+        int second = Integer.parseInt(partner.serial.getText());
+        BondType type = getType(ctx.BOND().getText());
+
+        // BPNet repeats interactions in both directions.
+        if (!pairs.containsKey(new SerialPair(second, first, type))) {
+            var key = new SerialPair(first, second, type);
+            pairs.computeIfAbsent(key, ignored -> new AuthorPair(readResidue(currentResidue), readResidue(partner), type));
         }
+    }
+
+    private AuthorPair.Residue readResidue(BpnetGrammarParser.ResidueContext ctx) {
+        String insertion = ctx.insertion.getText();
+        return new AuthorPair.Residue(Integer.parseInt(ctx.number.getText()), insertion.equals("?") ? "" : insertion,
+                ctx.nucleotide.getText(), "line " + ctx.getStart().getLine() + ", BPNet serial " + ctx.serial.getText());
+    }
+
+    private record SerialPair(int first, int second, BondType type) {
     }
 
     /**

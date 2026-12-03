@@ -36,7 +36,7 @@ When running the application, you will be guided through a configuration process
 
 1. **Shared Volume / Workspace Setup.** Enter the path to an existing directory or select it with **Browse**, then choose **Next**. Docker mounts this workspace at `/data` so the annotators can read the inputs and write their results.
 
-2. **Import CSV.** Use **Browse CSV** to select a file, or enter its path and choose **Import CSV**. The app adds the molecules to the persistent shared workspace. Structures already present in the workspace's `preprocessed` folder are restored when EXTRARNAS starts. The file must contain two columns: `id` and `chain`, where `id` is the PDB code (4 letters or digits) and `chain` is the author/PDB chain identifier (`_atom_site.auth_asym_id`). Do not use the mmCIF `_atom_site.label_asym_id`. Chain IDs are case-sensitive; use semicolons to request multiple chains or `*` to process all RNA chains in the structure. Example:
+2. **Import CSV.** Use **Browse CSV** to select a file, or enter its path and choose **Import CSV**. The app adds the molecules to the persistent shared workspace. Structures already present in the workspace's `preprocessed` folder are restored when EXTRARNAS starts. The file must contain two columns: `id` and `chain`, where `id` is a four-character PDB code or the alphanumeric basename of a local structure file, and `chain` is the author/PDB chain identifier (`_atom_site.auth_asym_id`). Do not use the mmCIF `_atom_site.label_asym_id`. Chain IDs are case-sensitive; use semicolons to request multiple chains or `*` to process all RNA chains in the structure. Example:
 
 | id   | chain |
 |------|-------|
@@ -72,7 +72,7 @@ To recover from an earlier overwrite, re-import both chains from the original st
 
 EXTRARNAS writes `*.bpseq.txt`, `*.bpseqe.txt`, and the run metadata file `metadata_*.txt` to the workspace's `output` directory. BPSEQ positions start at 1 and refer to the selected author chain's reference sequence. For mmCIF, the export uses the full chain sequence, including unmodelled positions when available, and maps the annotated interactions back to it. When only a local PDB is available, the sequence is reconstructed from recognized nucleotide coordinates.
 
-Residue identifiers with insertion codes, such as `190`, `190^A` and `190^B`, can map to distinct BPSEQ positions. DSSR and the current FR3D text export preserve these codes. FR3D writes `*_basepair.txt` with full unit identifiers. Rerun FR3D on structures with insertions if the workspace contains only older FR3D JSON.
+Residue identifiers with insertion codes, such as `190`, `190^A` and `190^B`, can map to distinct BPSEQ positions. DSSR, the current FR3D text export, and MC-Annotate preserve these codes. BPNet maps pairs using its author residue columns and skips interactions when a missing insertion code makes a residue ambiguous. FR3D writes `*_basepair.txt` with full unit identifiers. Rerun FR3D on structures with insertions if the workspace contains only older FR3D JSON.
 
 Barnaba annotates a temporary renumbered PDB and stores its residue mapping in the raw output. Rerun Barnaba to recover ambiguous pairs in older output. The export skips legacy pairs with unresolved endpoints and logs a warning.
 
