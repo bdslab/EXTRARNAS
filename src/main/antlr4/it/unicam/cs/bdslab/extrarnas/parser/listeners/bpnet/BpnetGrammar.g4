@@ -16,9 +16,14 @@ grammar BpnetGrammar;
 
 bpnetFile: pairs+ EOF;                    // One or more pair blocks
 
-pairs: INT INT TEXT '?' (INT | TEXT) pair*;       // Header line + optional bond details
+pairs: residue pair*;                    // Row residue and any interaction partners
 
-pair:  INT INT TEXT '?' (INT | TEXT) BOND;        // Single bond line
+pair: residue BOND;
+
+residue: serial=INT number=authorNumber nucleotide=(TEXT | INT)
+         insertion=('?' | TEXT | INT) chain=(TEXT | INT | '?');
+
+authorNumber: '-'? INT;
 
 
 // ------------------------------------
@@ -33,7 +38,7 @@ TEXT: [A-Za-z0-9]+;                       // Alphanumeric string
 BOND: EDGE ':' EDGE [CT];                 // e.g., W:WC (edge:edge + cis/trans)
 
 WS: [ \t\r\n] -> skip;                    // Skip whitespace
-COMMENT: '#' ~[?#\n]+ -> skip;            // Skip # comments
+COMMENT: '#' ~[\r\n]* -> skip;            // Skip # comments
 
 
 // ------------------------------------
