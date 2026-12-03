@@ -25,7 +25,7 @@ class BarnabaExportTest {
                 END
                 """);
         Path rawOutput = Files.createDirectory(workspace.resolve("barnaba-output"));
-        Files.writeString(rawOutput.resolve("TEST_A_1.pdb.ANNOTATE.pairing.out"), """
+        Files.writeString(rawOutput.resolve("TEST_1_A.pdb.ANNOTATE.pairing.out"), """
                 # sequence A_-5_0-U_9_0-C_9_0-G_12_0
                 A_-5_0 U_9_0 WCc
                 A_-5_0 G_12_0 WWc
@@ -36,11 +36,11 @@ class BarnabaExportTest {
         assertEquals("AUCG", prepared.getSequence());
         assertEquals(1, prepared.getPairs().size());
         assertEquals(3, prepared.getPairs().getFirst().getPos2());
-        Path result = workspace.resolve("output/TEST_A_1_BARNABA.bpseq.txt");
+        Path result = workspace.resolve("output/TEST_1_A_BARNABA.bpseq.txt");
         assertEquals(1, controller.exportForTool(TOOL.BARNABA, workspace, BPSEQ, null));
         assertEquals(List.of("1 A 4", "2 U 0", "3 C 0", "4 G 1"), Files.readAllLines(result));
 
-        Files.writeString(rawOutput.resolve("TEST_A_1.compact.pdb.ANNOTATE.pairing.out"), """
+        Files.writeString(rawOutput.resolve("TEST_1_A.compact.pdb.ANNOTATE.pairing.out"), """
                 # residue-map 1 -5
                 # residue-map 2 9
                 # residue-map 3 9 A
@@ -52,7 +52,7 @@ class BarnabaExportTest {
                 """);
         assertEquals(1, controller.exportForTool(TOOL.BARNABA, workspace, BPSEQ, EXTENDED_BPSEQ));
         assertEquals(List.of("1 A 2", "2 U 1", "3 C 4", "4 G 3"), Files.readAllLines(result));
-        List<String> extended = Files.readAllLines(workspace.resolve("output/TEST_A_1_BARNABA.bpseqe.txt"));
+        List<String> extended = Files.readAllLines(workspace.resolve("output/TEST_1_A_BARNABA.bpseqe.txt"));
         int column = Arrays.asList(extended.getFirst().split("\\s+")).indexOf("cWH");
         assertEquals("3", extended.get(1).split("\\s+")[column]);
     }

@@ -483,25 +483,28 @@ public class DockerController {
         execCore(command.toArray(String[]::new));
     }
 
-    // Keep old inputs on disk and ignore them after their replacement has been imported.
+    // Prefer case-qualified inputs over their unqualified copies.
     private static final String ANNOTATION_INPUT_FILTER = """
+            annotation_name='^([^_]+)_([1-9][0-9]*)(-upper|-lower(-[1-9][0-9]*)*)?_(.+)$'
             declare -A superseded=()
-            for pdb in "$workspace/preprocessed"/*-upper.pdb "$workspace/preprocessed"/*-lower*.pdb; do
+            for pdb in "$workspace/preprocessed"/*.pdb; do
                 [[ -f $pdb && -f ${pdb%.pdb}.cif ]] || continue
                 stem=${pdb##*/}
                 stem=${stem%.pdb}
-                if [[ $stem =~ ^(.+_[1-9][0-9]*)-(upper|lower(-[1-9][0-9]*)*)$ ]]; then
-                    legacy_stem=${BASH_REMATCH[1]}
-                    pdb_id=${legacy_stem%%_*}
-                    superseded["${pdb_id^^}_${legacy_stem#*_}"]=1
+                if [[ $stem =~ $annotation_name && -n ${BASH_REMATCH[3]} ]]; then
+                    pdb_id=${BASH_REMATCH[1]}
+                    model=${BASH_REMATCH[2]}
+                    chain=${BASH_REMATCH[5]}
+                    superseded["${pdb_id^^}_${model}_${chain}"]=1
                 fi
             done
             annotation_input() {
                 local stem=${1##*/}
                 stem=${stem%.*}
-                local pdb_id=${stem%%_*}
+                [[ -f $1 && $stem =~ $annotation_name ]] || return 1
+                local pdb_id=${BASH_REMATCH[1]}
                 local key="${pdb_id^^}_${stem#*_}"
-                [[ -f $1 && -z ${superseded[$key]} ]]
+                [[ -z ${superseded[$key]} ]]
             }
             """;
 

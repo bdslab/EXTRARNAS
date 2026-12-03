@@ -12,18 +12,18 @@ import java.util.regex.Pattern;
 /** A workspace filename carries the one-based number of the BioJava model. */
 record PreprocessedStructureName(String pdbId, String chain, int modelIndex) {
     private static final Pattern NAME =
-            Pattern.compile("([^_]+)_(.+)_([1-9][0-9]*)(-upper|-lower(?:-[1-9][0-9]*)*)?");
+            Pattern.compile("([^_]+)_([1-9][0-9]*)(-upper|-lower(?:-[1-9][0-9]*)*)?_(.+)");
 
     int modelNumber() {
         return modelIndex + 1;
     }
 
     String baseName() {
-        return pdbId + "_" + chain + "_" + modelNumber();
+        return pdbId + "_" + modelNumber() + "_" + chain;
     }
 
     String disambiguatedBaseName() {
-        return baseName() + caseSuffix();
+        return pdbId + "_" + modelNumber() + caseSuffix() + "_" + chain;
     }
 
     PreprocessedStructureName withUppercasePdbId() {
@@ -61,9 +61,9 @@ record PreprocessedStructureName(String pdbId, String chain, int modelIndex) {
         var match = NAME.matcher(baseName);
         if (!match.matches()) return Optional.empty();
         try {
-            int modelNumber = Integer.parseInt(match.group(3));
-            var name = new PreprocessedStructureName(match.group(1), match.group(2), modelNumber - 1);
-            String suffix = match.group(4);
+            int modelNumber = Integer.parseInt(match.group(2));
+            var name = new PreprocessedStructureName(match.group(1), match.group(4), modelNumber - 1);
+            String suffix = match.group(3);
             return suffix == null || suffix.equals(name.caseSuffix()) ? Optional.of(name) : Optional.empty();
         } catch (NumberFormatException e) {
             return Optional.empty();

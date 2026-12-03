@@ -97,7 +97,7 @@ public class ExtendedBPSEQExportController {
     private BioJavaController.FullChainSequence loadFullChainSequence(
             Path sharedDirectory, String baseName) throws IOException {
         var name = PreprocessedStructureName.parse(baseName).orElseThrow(() ->
-                new IOException("Expected <ID>_<CHAIN>_<MODEL> with a positive model number: " + baseName));
+                new IOException("Expected <ID>_<MODEL>_<CHAIN> with a positive model number: " + baseName));
         String pdbId = name.pdbId();
         Path cifPath = sharedDirectory.resolve(pdbId + ".cif");
         // If the Cif file does not exist and there is no PDB file, we have an error.
@@ -405,8 +405,9 @@ public class ExtendedBPSEQExportController {
             if (last > cleaned.indexOf('_')) {
                 String inputName = cleaned.substring(0, last);
                 Path inputs = file.getParent().resolveSibling("preprocessed");
-                if (Files.isRegularFile(inputs.resolve(inputName + ".cif"))
-                        || !Files.isRegularFile(inputs.resolve(cleaned + ".cif"))) {
+                if (PreprocessedStructureName.parse(inputName).isPresent()
+                        && (Files.isRegularFile(inputs.resolve(inputName + ".cif"))
+                        || !Files.isRegularFile(inputs.resolve(cleaned + ".cif")))) {
                     return inputName;
                 }
             }

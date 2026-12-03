@@ -20,12 +20,12 @@ class InsertionCodeExportTest {
                 END
                 """);
         var raw = Files.createDirectory(workspace.resolve("x3dna-output"));
-        Files.writeString(raw.resolve("4PLX_B_1_dssr.json"), """
+        Files.writeString(raw.resolve("4PLX_1_B_dssr.json"), """
                 {"pairs":[{"nt1":"B.GTP/1","nt2":"B.C55","LW":"cWW"}]}
                 """);
         ExtendedBPSEQExportController.getInstance().exportForTool(TOOL.X3DNA, workspace, BPSEQ, null);
         assertEquals(List.of("1 G 2", "2 C 1"),
-                Files.readAllLines(workspace.resolve("output/4PLX_B_1_X3DNA.bpseq.txt")));
+                Files.readAllLines(workspace.resolve("output/4PLX_1_B_X3DNA.bpseq.txt")));
     }
 
     @Test
@@ -38,12 +38,12 @@ class InsertionCodeExportTest {
                 END
                 """);
         var dssr = Files.createDirectory(workspace.resolve("x3dna-output"));
-        Files.writeString(dssr.resolve("TEST_A_1_dssr.json"), """
+        Files.writeString(dssr.resolve("TEST_1_A_dssr.json"), """
                 {"pairs":[{"nt1":"A.G190","nt2":"A.C190^A","LW":"cWW"},
                           {"nt1":"A.A-1","nt2":"A.U190^B","LW":"cWW"}]}
                 """);
         var fr3d = Files.createDirectory(workspace.resolve("fr3d-output"));
-        Files.writeString(fr3d.resolve("TEST_A_1_basepair.txt"), """
+        Files.writeString(fr3d.resolve("TEST_1_A_basepair.txt"), """
                 X|1|A|G|190	cWW	X|1|A|C|190|||A	0
                 X|1|A|A|-1	cWW	X|1|A|U|190|||B	0
                 X|1|A|C|190|||A	cWW	X|1|A|G|190	0
@@ -51,7 +51,7 @@ class InsertionCodeExportTest {
         var exporter = ExtendedBPSEQExportController.getInstance();
         for (var tool : List.of(TOOL.FR3D, TOOL.X3DNA)) {
             exporter.exportForTool(tool, workspace, BPSEQ, null);
-            Path output = workspace.resolve("output/TEST_A_1_" + tool.getName() + ".bpseq.txt");
+            Path output = workspace.resolve("output/TEST_1_A_" + tool.getName() + ".bpseq.txt");
             assertEquals(List.of("1 A 4", "2 G 3", "3 C 2", "4 U 1"), Files.readAllLines(output));
         }
     }

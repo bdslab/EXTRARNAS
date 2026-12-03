@@ -34,9 +34,12 @@ class ModelNumberingTest {
     @Test
     void preservesModelAcrossSavingAndReloading() {
         var second = new PreprocessedStructureName("1YMO", "a_b", 1);
-        assertEquals("1YMO_a_b_2", second.baseName());
+        assertEquals("1YMO_2_a_b", second.baseName());
         assertEquals(second, PreprocessedStructureName.parse(second.baseName()).orElseThrow());
-        assertEquals(0, PreprocessedStructureName.parse("1YMO_A_1").orElseThrow().modelIndex());
-        assertTrue(PreprocessedStructureName.parse("1YMO_A_0").isEmpty());
+        assertEquals(0, PreprocessedStructureName.parse("1YMO_1_A").orElseThrow().modelIndex());
+        assertTrue(PreprocessedStructureName.parse("1YMO_0_A").isEmpty());
+        assertTrue(PreprocessedStructureName.parse("1YMO_A_1").isEmpty());
+        assertTrue(PreprocessedStructureName.parse("1YMO_a_b_2-lower").isEmpty());
+        assertEquals("a-upper", PreprocessedStructureName.parse("1YMO_2_a-upper").orElseThrow().chain());
     }
 }

@@ -30,11 +30,11 @@ class Fr3dTextExportTest {
         var exporter = ExtendedBPSEQExportController.getInstance();
         var items = exporter.loadStructures(TOOL.FR3D, workspace);
         assertEquals(1, items.size());
-        assertEquals("TEST_a_1", items.getFirst().baseName());
+        assertEquals("TEST_1_a", items.getFirst().baseName());
         assertEquals(2, items.getFirst().structure().getPairs().size());
         assertEquals(1, exporter.exportForTool(TOOL.FR3D, workspace, BPSEQ, null));
         assertEquals(List.of("1 A 4", "2 G 3", "3 C 2", "4 U 1"),
-                Files.readAllLines(workspace.resolve("output/TEST_a_1_FR3D.bpseq.txt")));
+                Files.readAllLines(workspace.resolve("output/TEST_1_a_FR3D.bpseq.txt")));
     }
 
     @Test
@@ -42,7 +42,7 @@ class Fr3dTextExportTest {
         writeOutput("TEST|1|a|G|190\tcWW\tTEST|1|a|C|190|||Z\t0\n");
         var exception = assertThrows(IOException.class,
                 () -> ExtendedBPSEQExportController.getInstance().loadStructures(TOOL.FR3D, workspace));
-        assertTrue(exception.getMessage().contains("TEST_a_1_basepair.txt"));
+        assertTrue(exception.getMessage().contains("TEST_1_a_basepair.txt"));
         assertTrue(exception.getMessage().contains("line 1, unit TEST|1|a|C|190|||Z"));
         assertTrue(exception.getMessage().contains("Unmapped author residue 190^Z"));
     }
@@ -55,7 +55,7 @@ class Fr3dTextExportTest {
                 """);
         var exception = assertThrows(IOException.class,
                 () -> ExtendedBPSEQExportController.getInstance().loadStructures(TOOL.FR3D, workspace));
-        assertTrue(exception.getMessage().contains("TEST_a_1_basepair.txt"));
+        assertTrue(exception.getMessage().contains("TEST_1_a_basepair.txt"));
         assertTrue(exception.getMessage().contains("line 2, column"));
     }
 
@@ -68,6 +68,6 @@ class Fr3dTextExportTest {
                 END
                 """);
         Path folder = Files.createDirectory(workspace.resolve("fr3d-output"));
-        Files.writeString(folder.resolve("TEST_a_1_basepair.txt"), output);
+        Files.writeString(folder.resolve("TEST_1_a_basepair.txt"), output);
     }
 }

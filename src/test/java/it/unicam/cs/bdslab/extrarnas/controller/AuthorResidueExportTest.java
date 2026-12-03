@@ -16,7 +16,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class AuthorResidueExportTest {
-    private static final String BASENAME = "TEST_3_1";
+    private static final String BASENAME = "TEST_1_3";
 
     @TempDir
     Path workspace;

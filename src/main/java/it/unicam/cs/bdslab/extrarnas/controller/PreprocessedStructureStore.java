@@ -44,13 +44,12 @@ final class PreprocessedStructureStore {
 
     static void delete(Path preprocessedFolder, StructureInfo structure) throws IOException {
         Path normalizedFolder = preprocessedFolder.toAbsolutePath().normalize();
-        String baseName = structure.getName() + "_" + structure.getChain();
-        String modelBaseName = baseName + "_" + structure.getModel();
+        String modelBaseName = structure.getName() + "_" + structure.getModel() + "_" + structure.getChain();
         Path pdbFile = normalizedFolder.resolve(modelBaseName + ".pdb").normalize();
         Path cifFile = normalizedFolder.resolve(modelBaseName + ".cif").normalize();
 
         if (!normalizedFolder.equals(pdbFile.getParent()) || !normalizedFolder.equals(cifFile.getParent())) {
-            throw new IOException("Invalid preprocessed structure path: " + baseName);
+            throw new IOException("Invalid preprocessed structure path: " + modelBaseName);
         }
 
         var name = PreprocessedStructureName.parse(modelBaseName)
