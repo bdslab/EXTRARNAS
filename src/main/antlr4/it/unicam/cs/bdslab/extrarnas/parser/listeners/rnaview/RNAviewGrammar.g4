@@ -46,7 +46,7 @@ SYN        : 'syn' ;                                  // Sugar-base conformation
 
 SAENGER: '!' ( '1H' )? '(' [bs] '_' [bs] ')' '.'?
        | 'n/a'
-       | [XVI]+ ;
+       | [XVI]+ (',' [XVI]+)*;
 
 WS : [ \t\r\n]+ -> skip ;                             // Skip whitespace
 

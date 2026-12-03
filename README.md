@@ -34,9 +34,9 @@ If you use EXTRARNAS in your research, please cite:
 
 When running the application, you will be guided through a configuration process:
 
-1. **Shared Volume / Workspace Setup:** The software will ask you to specify a local directory to be shared with the Docker container. This is necessary to pass input data to the extraction tools and to securely retrieve their outputs.
+1. **Shared Volume / Workspace Setup.** Enter the path to an existing directory or select it with **Browse**, then choose **Next**. Docker mounts this workspace at `/data` so the annotators can read the inputs and write their results.
 
-2. **Add CSV molecules list:** Use this button to select a CSV file from any accessible folder and add its molecules to the persistent shared workspace. Structures already present in the workspace's `preprocessed` folder are restored when EXTRARNAS starts. The file must contain two columns: `id` and `chain`, where `id` is the PDB code (4 letters or digits) and `chain` is the author/PDB chain identifier (`_atom_site.auth_asym_id`). Do not use the mmCIF `_atom_site.label_asym_id`. Chain IDs are case-sensitive; use semicolons to request multiple chains or `*` to process all RNA chains in the structure. Example:
+2. **Import CSV.** Use **Browse CSV** to select a file, or enter its path and choose **Import CSV**. The app adds the molecules to the persistent shared workspace. Structures already present in the workspace's `preprocessed` folder are restored when EXTRARNAS starts. The file must contain two columns: `id` and `chain`, where `id` is the PDB code (4 letters or digits) and `chain` is the author/PDB chain identifier (`_atom_site.auth_asym_id`). Do not use the mmCIF `_atom_site.label_asym_id`. Chain IDs are case-sensitive; use semicolons to request multiple chains or `*` to process all RNA chains in the structure. Example:
 
 | id   | chain |
 |------|-------|
@@ -45,11 +45,15 @@ When running the application, you will be guided through a configuration process
 | 4V5K | BB;DB |
 | 2KOC | *     |
 
-*Note: `*` means that all chains in the structure will be processed.*
+The CSV can be outside the workspace. Place local structure files named `<ID>.pdb` or `<ID>.cif` at the workspace root. During import, EXTRARNAS uses a local PDB directly when present. Otherwise it uses the local mmCIF or requests it from RCSB PDB, then uses BeEM to prepare the PDB input for annotators. A failed download or conversion appears in the structure table. Hover over the error to read the full message.
 
-The CSV file itself does not need to be inside the shared workspace because it is read by the EXTRARNAS host application. Any local PDB files referenced by their IDs must still be placed in the shared workspace so that Docker-based tools can access them. Deleting a structure from the table also removes its generated PDB and mmCIF files from `preprocessed`.
+Deleting a structure from the table also removes its generated PDB and mmCIF files from `preprocessed`.
 
-3. **Tool Selection:** Choose which extraction tool you want to run.
+When author chain IDs in the source differ only by ASCII letter case, EXTRARNAS adds a qualifier after the PDB ID. For example, `5LZA-upper_A` and `5LZA-lower_a` can coexist on Windows. The author chain follows the underscore. For mixed-case chains, the qualifier lists the one-based positions of lowercase letters, as in `5LZA-lower-2_AbC`. The same qualifier is used in annotator outputs and BPSEQ files. Keep the original chain ID in the CSV.
+
+To recover from an earlier overwrite, re-import both chains from the original structure and rerun the annotators. The app prefers the new files once their preprocessed PDB and mmCIF are available. Earlier files remain on disk.
+
+3. **Tool Selection.** Select at least one annotator. The status next to **RUN** shows what is required before processing can start.
 
 4. **Structure Analysis Level:**
    * **Secondary Structure:** Analyzes and extracts canonical cis Watson–Crick base pairs.
@@ -64,13 +68,21 @@ The CSV file itself does not need to be inside the shared workspace because it i
    | id | nt | cWW | tWW | cWH | tWH | cWS | tWS | cHH | tHH | cHS | tHS | cSS | tSS |
    |-----|-----|-----|-----|-----|-----|-----|-----|-----|-----|-----|-----|-----|-----|
 
+### Output files and residue positions
+
+EXTRARNAS writes `*.bpseq.txt`, `*.bpseqe.txt`, and the run metadata file `metadata_*.txt` to the workspace's `output` directory. BPSEQ positions start at 1 and refer to the selected author chain's reference sequence. For mmCIF, the export uses the full chain sequence, including unmodelled positions when available, and maps the annotated interactions back to it. When only a local PDB is available, the sequence is reconstructed from recognized nucleotide coordinates.
+
+Residue identifiers with insertion codes, such as `190`, `190^A` and `190^B`, can map to distinct BPSEQ positions. DSSR and the current FR3D text export preserve these codes. FR3D writes `*_basepair.txt` with full unit identifiers. Rerun FR3D on structures with insertions if the workspace contains only older FR3D JSON.
+
+Barnaba annotates a temporary renumbered PDB and stores its residue mapping in the raw output. Rerun Barnaba to recover ambiguous pairs in older output. The export skips legacy pairs with unresolved endpoints and logs a warning.
+
 ### Canonical vs Non-Canonical Base Pairs
 In EXTRARNAS, **Canonical base pairs** correspond strictly to standard cis Watson-Crick pairs (A-U, G-C, G-U).
 
 ## The Role of Docker
 
 EXTRARNAS leverages **Docker containers** to run its underlying analysis tools.
-The standard analysis environment is provided by the `extrarnas-core` image and is tagged with the EXTRARNAS release, for example `extrarnas-core:1.0.2-cibb2026`. Optional tools with separate licensing requirements, such as X3DNA-DSSR, use dedicated images.
+The standard analysis environment is provided by the `extrarnas-core` image and is built locally with the tag `extrarnas-core:1.1.0`. Optional tools with separate licensing requirements, such as X3DNA-DSSR, use dedicated images.
 Using containers guarantees that:
 - You do not need to manually install complex third-party tools, compilers, or specific language versions (such as old Python versions) on your machine.
 - Docker provides isolated and consistent execution environments.
@@ -81,7 +93,7 @@ Using containers guarantees that:
 
 ## Build from Source
 
-The build process automatically packages all required dependencies into a self-contained ("fat") executable JAR.
+Build with JDK 21 and Maven. The build packages the application and its Java dependencies into an executable fat JAR.
 To compile the application and generate the executable package, run:
 
 ```bash
@@ -187,8 +199,6 @@ For reliable processing of RNA structures containing non-standard
 nucleotides, the mmCIF format is recommended. When using manually
 constructed PDB files, users should verify that all expected
 nucleotides are correctly recognized and included in the output.
-
-Sequence reconstruction and residue numbering
 
 ### Sequence reconstruction and residue numbering in local PDB files
 

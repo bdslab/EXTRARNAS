@@ -8,6 +8,7 @@ import org.biojava.nbio.structure.io.PDBFileReader;
 
 import java.io.FileWriter;
 import java.io.IOException;
+import java.io.InputStream;
 import java.net.URI;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
@@ -39,44 +40,64 @@ public class BioJavaController {
     }
 
     public List<Structure> filterById(Path path, String chainId) throws IOException {
-        var structure = reader.getStructure(path.toFile());
-        var filter = getFilter(chainId);
-        var structures = new ArrayList<Structure>();
-        for (Chain chain : structure.getChains()) {
-            if (filter.test(chain)) {
-                StructureImpl singleChainStructure = new StructureImpl();
-                singleChainStructure.addChain(chain);
-                structures.add(singleChainStructure);
-            }
-        }
-        return structures;
+        return filterChains(path, chainId).stream().map(FilteredChain::structure).toList();
     }
 
     public List<Structure> filterByStar(Path path) throws IOException {
-        var structure = reader.getStructure(path.toFile());
-        var filter = getFilter("*");
+        return filterById(path, "*");
+    }
 
-        var structures = new ArrayList<Structure>();
-        for (Chain chain : structure.getChains()) {
+    List<FilteredChain> filterChains(Path path, String chainId) throws IOException {
+        Structure structure;
+        try (InputStream inputStream = Files.newInputStream(path)) {
+            structure = reader.getStructure(inputStream);
+        }
+        var filter = getFilter(chainId);
+        var chains = structure.getChains();
+        var conflicts = PreprocessedStructureName.caseConflicts(
+                chains.stream().map(Chain::getName).filter(Objects::nonNull).toList());
+        var structures = new ArrayList<FilteredChain>();
+        for (Chain chain : chains) {
             if (filter.test(chain)) {
                 StructureImpl singleChainStructure = new StructureImpl();
                 singleChainStructure.addChain(chain);
-                structures.add(singleChainStructure);
+                structures.add(new FilteredChain(singleChainStructure, conflicts.contains(chain.getName())));
             }
         }
         return structures;
     }
 
+    record FilteredChain(Structure structure, boolean caseConflict) {
+    }
+
     public void save(Structure structure, Path dst) throws IOException {
+        Path pdbPath = dst.resolveSibling(dst.getFileName() + ".pdb");
+        Path cifPath = dst.resolveSibling(dst.getFileName() + ".cif");
+        checkFilenameCase(pdbPath);
+        checkFilenameCase(cifPath);
         String pdbContent = structure.toPDB();
         String cifContent = structure.toMMCIF().replace(",", ".");
-        try (FileWriter writer = new FileWriter(dst.resolveSibling(dst.getFileName()+".pdb").toFile())) {
+        try (FileWriter writer = new FileWriter(pdbPath.toFile())) {
             writer.write(pdbContent);
         }
-        try (FileWriter writer = new FileWriter(dst.resolveSibling(dst.getFileName()+".cif").toFile())) {
+        try (FileWriter writer = new FileWriter(cifPath.toFile())) {
             writer.write(cifContent);
         }
 
+    }
+
+    private void checkFilenameCase(Path path) throws IOException {
+        if (!Files.exists(path)) return;
+        String expected = path.getFileName().toString();
+        int chainStart = expected.indexOf('_');
+        try (var files = Files.list(path.toAbsolutePath().getParent())) {
+            if (files.map(file -> file.getFileName().toString()).anyMatch(actual -> actual.equals(expected)
+                    || (chainStart > 0 && actual.equalsIgnoreCase(expected)
+                            && actual.substring(chainStart).equals(expected.substring(chainStart))))) {
+                return;
+            }
+        }
+        throw new IOException("Cannot save " + path + ": a file with different letter case already exists.");
     }
 
     public Path downloadPDB(String pdbId, String outputFolderPath) throws StructureException, IOException {
@@ -96,6 +117,17 @@ public class BioJavaController {
         }
         
         return pdbPath;
+    }
+
+    public Path downloadCIF(String pdbId, String outputFolderPath) throws StructureException, IOException {
+        pdbId = normalizePdbId(pdbId);
+        Path outputDirectory = Paths.get(outputFolderPath);
+        Files.createDirectories(outputDirectory);
+        Path cifPath = outputDirectory.resolve(pdbId + ".cif");
+        if (!Files.exists(cifPath)) {
+            downloadOriginalCif(pdbId, cifPath);
+        }
+        return cifPath;
     }
     
     private void downloadOriginalCif(String pdbId, Path destination) throws IOException {
@@ -141,7 +173,7 @@ public class BioJavaController {
         if (pdbId == null) {
             throw new IllegalArgumentException("PDB ID must not be null");
         }
-        String normalized = pdbId.trim().toUpperCase(Locale.ROOT);
+        String normalized = pdbId.toUpperCase(Locale.ROOT).trim();
         if (!normalized.matches("[A-Z0-9]{4}")) {
             throw new IllegalArgumentException(
                     "PDB ID must contain exactly four alphanumeric characters: " + pdbId);
@@ -149,65 +181,109 @@ public class BioJavaController {
         return normalized;
     }
 
-    public FullChainSequence readFullChainSequence(Path path, String chainId)
-            throws IOException {
-
+    public FullChainSequence readFullChainSequence(Path path, String chainId) throws IOException {
         if (path.toString().toLowerCase().endsWith(".pdb")) {
             return readFullChainSequenceManualPDB(path, chainId);
         }
 
-        Structure structure = cifReader.getStructure(path.toFile());
+        Structure structure;
+        try (InputStream inputStream = Files.newInputStream(path)) {
+            structure = cifReader.getStructure(inputStream);
+        }
 
         for (Chain chain : structure.getChains()) {
-            if (chainId.equals(chain.getName()) || chainId.equals(chain.getId())) {
+            if (chainId.equals(chain.getName())) {
                 List<Group> groups = chain.getSeqResGroups().stream().toList();
                 StringBuilder sequence = new StringBuilder(groups.size());
                 List<Boolean> modelled = new ArrayList<>(groups.size());
+                Map<Integer, Integer> map = new HashMap<>();
+                Map<Integer, Map<String, Integer>> insertions = new HashMap<>();
                 for (Group group : groups) {
-                    sequence.append(group.getPDBName().charAt(0)); // get 1-letter code
+                    int position = modelled.size();
+                    sequence.append(group.getChemComp().getOneLetterCode());
                     modelled.add(group.has3D());
+                    if (group.has3D()) {
+                        recordPosition(group, position, map, insertions);
+                    }
                 }
-                List<Group> atoms = chain.getAtomGroups();
-                Map<Integer, Integer> map = new HashMap<>(atoms.size());
-                int i = 0;
-                for (Group a : atoms) {
-                    map.put(a.getResidueNumber().getSeqNum(), i++);
-                }
-                return new FullChainSequence(sequence.toString(), modelled, map);
+                return new FullChainSequence(sequence.toString(), modelled, map, insertions);
             }
         }
         throw new IOException("Chain " + chainId + " was not found in " + path);
     }
 
     private FullChainSequence readFullChainSequenceManualPDB(Path path, String chainId) throws IOException {
-        Structure structure = reader.getStructure(path.toFile());
+        Structure structure;
+        try (InputStream inputStream = Files.newInputStream(path)) {
+            structure = reader.getStructure(inputStream);
+        }
         for (Chain chain : structure.getChains()) {
-            if (chainId.equals(chain.getName()) || chainId.equals(chain.getId())) {
+            if (chainId.equals(chain.getName())) {
                 List<Group> groups = chain.getAtomGroups().stream()
-                        .filter(Group::isNucleotide)
+                        .filter(BioJavaController::isPdbSequenceNucleotide)
                         .toList();
                 List<Character> sequence = new ArrayList<>(groups.size());
                 List<Boolean> modelled = new ArrayList<>(groups.size());
                 Map<Integer, Integer> map = new HashMap<>(groups.size());
 
+                Map<Integer, Map<String, Integer>> insertions = new HashMap<>();
                 int k = 0;
                 for (Group group : groups) {
-                    sequence.add(group.getPDBName().charAt(0)); // get 1-letter code
+                    String code = group.getChemComp().getOneLetterCode();
+                    sequence.add(code != null && code.length() == 1 && !" ?".contains(code)
+                            ? code.charAt(0) : group.getPDBName().charAt(0));
                     modelled.add(group.has3D());
-                    map.put(group.getResidueNumber().getSeqNum(), k++);
+                    recordPosition(group, k++, map, insertions);
                 }
                 return new FullChainSequence(sequence.stream()
                             .map(Object::toString)
                             .collect(Collectors.joining())
                         , modelled
-                        , map);
+                        , map, insertions);
             }
         }
         throw new IOException("Chain " + chainId + " was not found in " + path);
     }
 
 
-    public record FullChainSequence(String sequence, List<Boolean> modelled, Map<Integer, Integer> map) {
+    private static boolean isPdbSequenceNucleotide(Group group) {
+        if (group.isNucleotide()) return true;
+        // BioJava may type a modified polymer residue (e.g. 4PLX GTP) as HETATM.
+        String parent = group.getChemComp().getMonNstdParentCompId();
+        return parent != null && Set.of("A", "C", "G", "U", "DA", "DC", "DG", "DT").contains(parent);
+    }
+
+    private static void recordPosition(Group group, int position, Map<Integer, Integer> map,
+                                       Map<Integer, Map<String, Integer>> insertions) {
+        var residue = group.getResidueNumber();
+        Character code = residue.getInsCode();
+        if (code == null || code == ' ') {
+            map.put(residue.getSeqNum(), position);
+        } else {
+            insertions.computeIfAbsent(residue.getSeqNum(), ignored -> new HashMap<>())
+                    .put(code.toString(), position);
+        }
+    }
+
+    public record FullChainSequence(String sequence, List<Boolean> modelled, Map<Integer, Integer> map,
+                                    Map<Integer, Map<String, Integer>> insertions) {
+        public FullChainSequence(String sequence, List<Boolean> modelled, Map<Integer, Integer> map) {
+            this(sequence, modelled, map, Map.of());
+        }
+
+        public boolean hasInsertionsAt(int number) {
+            return insertions.containsKey(number);
+        }
+
+        public int remapResidue(int number, String insertion) {
+            Integer position = insertion == null || insertion.isBlank() ? map.get(number)
+                    : insertions.getOrDefault(number, Map.of()).get(insertion);
+            if (position == null) {
+                throw new IllegalArgumentException("Unmapped author residue " + number + (insertion == null || insertion.isBlank() ? "" : "^" + insertion));
+            }
+            return position;
+        }
+
         public FullChainSequence {
             modelled = List.copyOf(modelled);
             if (sequence.length() != modelled.size()) {
@@ -215,7 +291,7 @@ public class BioJavaController {
             }
         }
         public int remapSeqId(int i) {
-            return map.get(i);
+            return remapResidue(i, "");
         }
         public int originalIndexForCompactedIndex(int compactedIndex) {
             int compacted = 0;
@@ -244,8 +320,7 @@ public class BioJavaController {
             Set<String> allowedSet = new HashSet<>(List.of(allowedIds.split(";")));
             // check both getName() (auth_asym_id, es. "2") and getId() (label_asym_id, e.g. "C").
             // The mapping/CSV are with auth_asym_id, retrivable with BioJava with getName().
-            idFilter = chain -> allowedSet.contains(chain.getName())
-                    || allowedSet.contains(chain.getId());
+            idFilter = chain -> allowedSet.contains(chain.getName());
         }
         // combine id filter with rna filter
         return idFilter.and(getRNAFilter());

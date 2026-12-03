@@ -8,9 +8,10 @@ import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 final class PreprocessedStructureStore {
 
@@ -23,21 +24,15 @@ final class PreprocessedStructureStore {
         }
 
         List<StructureInfo> result = new ArrayList<>();
+        Set<PreprocessedStructureName> listed = new HashSet<>();
         try (DirectoryStream<Path> files = Files.newDirectoryStream(preprocessedFolder, "*.pdb")) {
             for (Path file : files) {
                 String fileName = file.getFileName().toString();
                 String baseName = fileName.substring(0, fileName.length() - 4);
-                String[] parts = baseName.split("_");
-                String moleculeId = parts.length > 0 ? parts[0] : baseName;
-                String chain = parts.length > 1
-                        ? String.join("_", Arrays.copyOfRange(parts, 1, parts.length))
-                        : "";
-
-                result.add(new StructureInfo(
-                        moleculeId,
-                        chain,
-                        preprocessedFolder.toString(),
-                        StructureStatus.LOADED));
+                PreprocessedStructureName.parse(baseName).filter(name -> listed.add(name.withUppercasePdbId())).ifPresent(name ->
+                        result.add(new StructureInfo(name.pdbId(), name.chain(),
+                                preprocessedFolder.toString(),
+                                StructureStatus.LOADED)));
             }
         }
 
@@ -55,7 +50,21 @@ final class PreprocessedStructureStore {
             throw new IOException("Invalid preprocessed structure path: " + baseName);
         }
 
-        Files.deleteIfExists(pdbFile);
-        Files.deleteIfExists(cifFile);
+        var name = PreprocessedStructureName.parse(baseName)
+                .map(PreprocessedStructureName::withUppercasePdbId)
+                .orElseThrow(() -> new IOException("Invalid preprocessed structure name: " + baseName));
+        if (!Files.isDirectory(normalizedFolder)) return;
+
+        // Compare actual directory entries by author chain, because Windows resolves aliases by case.
+        try (DirectoryStream<Path> files = Files.newDirectoryStream(normalizedFolder, "*.{pdb,cif}")) {
+            for (Path file : files) {
+                String filename = file.getFileName().toString();
+                String stem = filename.substring(0, filename.length() - 4);
+                if (Files.isRegularFile(file) && PreprocessedStructureName.parse(stem)
+                        .map(PreprocessedStructureName::withUppercasePdbId).filter(name::equals).isPresent()) {
+                    Files.deleteIfExists(file);
+                }
+            }
+        }
     }
 }
